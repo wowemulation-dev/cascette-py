@@ -567,3 +567,103 @@ under `_classic_era_` (B11 fix, `default_subfolder`).
 | 65989 | 1.15.8 | wow_classic_era | wow_classic_era | Y | – | Feb 19, 2026 | ⏳ pending |
 | 66129 | 1.15.8 | wow_classic_era | wow_classic_era | Y | Y | Feb 27, 2026 | ⏳ pending |
 | 69109 | 1.15.9 | wow_classic_era | wow_classic_era | – | – | Aug 3, 2026 | ⏳ pending |
+
+## 12. 2.5 (TBC Classic) Build Verification Matrix
+
+The full set of 2.5.x Burning Crusade Classic builds (product `wow_classic`),
+to iterate for installation verification following the same gates as §8/§10/§11:
+install, F1-F6 format checks, cascette-rs cross-check, client-run acceptance
+(login UI, 0 CDN requests), container format versions recorded in the
+`build_formats` registry, and archival of the pristine install.
+
+This is the generation that the 1.14.x Classic Era line inherits from — WPP's
+opcode/update-field lineage groups 1.14.0-1.14.2 under `V2_5_1_38707` and
+1.14.3 under `V2_5_4_42695`. The 2.5.x series therefore shares the same CDN
+formats: download manifest v3, MFST/TSFM root (`\x02\x00\x00\x00` magic), 26
+tags, ~267k-269k download entries, no VFS/TVFS layer (verified on 2.5.1.38707,
+2.5.2.39926, 2.5.3.41812, 2.5.4.42800, 2.5.4.44400).
+
+CDN = mirror has the build's CDN data. All 40 builds in 2.5.1-2.5.4 are on
+the mirror; the 22 builds in 2.5.5-2.5.6 (2026-era, builds 65340+) are NOT on
+the mirror yet and are listed separately. WPP = membership in
+WowPacketParser's `ClientVersionBuild` enum (`–` = absent).
+
+The 2.5.x container layout (idx v7, 30-byte local headers, 480-byte segment
+headers, shmem v4) matches the 1.13.x/1.14.x-early baseline; the store is
+written by the same install path with loose files under the product's base
+directory (no `_classic_era_` subfolder — `wow_classic` uses the install root
+per the agent layout).
+
+| Build | Patch | Product(s) | Use product | CDN | WPP | Date | Verification |
+|-------|-------|------------|-------------|-----|-----|------|--------------|
+| 38644 | 2.5.1 | wow_classic | wow_classic | Y | Y | May 14, 2021 | ⏳ pending |
+| 38707 | 2.5.1 | wow_classic | wow_classic | Y | Y | May 18, 2021 | ⏳ pending |
+| 38741 | 2.5.1 | wow_classic | wow_classic | Y | Y | May 20, 2021 | ⏳ pending |
+| 38757 | 2.5.1 | wow_classic | wow_classic | Y | Y | May 21, 2021 | ⏳ pending |
+| 38835 | 2.5.1 | wow_classic | wow_classic | Y | Y | May 28, 2021 | ⏳ pending |
+| 38892 | 2.5.1 | wow_classic | wow_classic | Y | Y | Jun 3, 2021 | ⏳ pending |
+| 38921 | 2.5.1 | wow_classic | wow_classic | Y | Y | Jun 8, 2021 | ⏳ pending |
+| 38988 | 2.5.1 | wow_classic | wow_classic | Y | Y | Jun 11, 2021 | ⏳ pending |
+| 39170 | 2.5.1 | wow_classic | wow_classic | Y | Y | Jun 25, 2021 | ⏳ pending |
+| 39399 | 2.5.1 | wow_classic | wow_classic | Y | – | Jul 20, 2021 | ⏳ pending |
+| 39475 | 2.5.1 | wow_classic | wow_classic | Y | Y | Jul 24, 2021 | ⏳ pending |
+| 39603 | 2.5.1 | wow_classic | wow_classic | Y | Y | Jul 30, 2021 | ⏳ pending |
+| 39640 | 2.5.1 | wow_classic | wow_classic | Y | Y | Aug 19, 2021 | ⏳ pending |
+| 39926 | 2.5.2 | wow_classic | wow_classic | Y | Y | Aug 31, 2021 | ⏳ pending |
+| 40011 | 2.5.2 | wow_classic | wow_classic | Y | Y | Sep 1, 2021 | ⏳ pending |
+| 40045 | 2.5.2 | wow_classic | wow_classic | Y | Y | Sep 4, 2021 | ⏳ pending |
+| 40203 | 2.5.2 | wow_classic | wow_classic | Y | Y | Sep 17, 2021 | ⏳ pending |
+| 40260 | 2.5.2 | wow_classic | wow_classic | Y | Y | Sep 21, 2021 | ⏳ pending |
+| 40422 | 2.5.2 | wow_classic | wow_classic | Y | Y | Sep 30, 2021 | ⏳ pending |
+| 40488 | 2.5.2 | wow_classic | wow_classic | Y | Y | Oct 6, 2021 | ⏳ pending |
+| 40617 | 2.5.2 | wow_classic | wow_classic | Y | Y | Oct 13, 2021 | ⏳ pending |
+| 40892 | 2.5.2 | wow_classic | wow_classic | Y | Y | Nov 4, 2021 | ⏳ pending |
+| 41446 | 2.5.2 | wow_classic | wow_classic | Y | Y | Dec 14, 2021 | ⏳ pending |
+| 41510 | 2.5.2 | wow_classic | wow_classic | Y | Y | Jan 3, 2022 | ⏳ pending |
+| 41812 | 2.5.3 | wow_classic | wow_classic | Y | Y | Jan 18, 2022 | ⏳ pending |
+| 42083 | 2.5.3 | wow_classic | wow_classic | Y | Y | Feb 1, 2022 | ⏳ pending |
+| 42328 | 2.5.3 | wow_classic | wow_classic | Y | Y | Feb 16, 2022 | ⏳ pending |
+| 42598 | 2.5.3 | wow_classic | wow_classic | Y | Y | Mar 7, 2022 | ⏳ pending |
+| 42800 | 2.5.4 | wow_classic | wow_classic | Y | Y | Mar 22, 2022 | ⏳ pending |
+| 42869 | 2.5.4 | wow_classic | wow_classic | Y | Y | Mar 22, 2022 | ⏳ pending |
+| 42873 | 2.5.4 | wow_classic | wow_classic | Y | Y | Mar 23, 2022 | ⏳ pending |
+| 42917 | 2.5.4 | wow_classic | wow_classic | Y | Y | Mar 24, 2022 | ⏳ pending |
+| 42940 | 2.5.4 | wow_classic | wow_classic | Y | Y | Apr 2, 2022 | ⏳ pending |
+| 43400 | 2.5.4 | wow_classic | wow_classic | Y | Y | May 3, 2022 | ⏳ pending |
+| 43638 | 2.5.4 | wow_classic | wow_classic | Y | Y | May 12, 2022 | ⏳ pending |
+| 43861 | 2.5.4 | wow_classic | wow_classic | Y | Y | May 25, 2022 | ⏳ pending |
+| 44036 | 2.5.4 | wow_classic | wow_classic | Y | Y | Jun 7, 2022 | ⏳ pending |
+| 44171 | 2.5.4 | wow_classic | wow_classic | Y | Y | Jun 15, 2022 | ⏳ pending |
+| 44400 | 2.5.4 | wow_classic | wow_classic | Y | Y | Jun 30, 2022 | ⏳ pending |
+| 44833 | 2.5.4 | wow_classic | wow_classic | Y | Y | Jul 27, 2022 | ⏳ pending |
+
+### 2.5.5 / 2.5.6 (2026-era, not yet on the mirror)
+
+The 2.5.5/2.5.6 line resumes in 2026 (builds 65340+). These 22 builds are in
+the database but their CDN data is NOT on the mirror yet; they are listed for
+completeness and will become iterable once the mirror syncs them.
+
+| Build | Patch | Product(s) | Use product | CDN | WPP | Date | Verification |
+|-------|-------|------------|-------------|-----|-----|------|--------------|
+| 65340 | 2.5.5 | wow_classic | wow_classic | – | – | Jan 14, 2026 | ⏳ pending |
+| 65417 | 2.5.5 | wow_classic | wow_classic | – | Y | Jan 15, 2026 | ⏳ pending |
+| 65463 | 2.5.5 | wow_classic | wow_classic | – | – | Jan 22, 2026 | ⏳ pending |
+| 65534 | 2.5.5 | wow_classic | wow_classic | – | Y | Jan 24, 2026 | ⏳ pending |
+| 65676 | 2.5.5 | wow_classic | wow_classic | – | Y | Feb 5, 2026 | ⏳ pending |
+| 65795 | 2.5.5 | wow_classic | wow_classic | – | Y | Feb 7, 2026 | ⏳ pending |
+| 65895 | 2.5.5 | wow_classic | wow_classic | – | Y | Feb 13, 2026 | ⏳ pending |
+| 66150 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 4, 2026 | ⏳ pending |
+| 66265 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 5, 2026 | ⏳ pending |
+| 66383 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 13, 2026 | ⏳ pending |
+| 66567 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 23, 2026 | ⏳ pending |
+| 66765 | 2.5.5 | wow_classic | wow_classic | – | Y | Apr 2, 2026 | ⏳ pending |
+| 67157 | 2.5.5 | wow_classic | wow_classic | – | Y | Apr 27, 2026 | ⏳ pending |
+| 67511 | 2.5.5 | wow_classic | wow_classic | – | Y | May 14, 2026 | ⏳ pending |
+| 67852 | 2.5.5 | wow_classic | wow_classic | – | Y | Jun 2, 2026 | ⏳ pending |
+| 68101 | 2.5.5 | wow_classic | wow_classic | – | Y | Jun 11, 2026 | ⏳ pending |
+| 68502 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 7, 2026 | ⏳ pending |
+| 68575 | 2.5.5 | wow_classic | wow_classic | – | – | Jul 8, 2026 | ⏳ pending |
+| 68749 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 16, 2026 | ⏳ pending |
+| 68775 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 17, 2026 | ⏳ pending |
+| 68941 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 28, 2026 | ⏳ pending |
+| 69110 | 2.5.6 | wow_classic | wow_classic | – | – | (unknown) | ⏳ pending |
