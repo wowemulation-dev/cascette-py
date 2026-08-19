@@ -63,6 +63,7 @@ Checks performed:
 | F4 | Key field = full 16-byte reversed key | `ekey[::-1]` == header field |
 | F5 | IDX V7 guarded-block hashes | `parse_local_idx_file` returns without warnings |
 | F6 | Keys hash to their bucket (seed 0 = writer formula) | `compute_bucket(key[:9], seed=0)` == idx bucket; seed 1 is a doc artifact (2/1600 on 38644) |
+| F7 | LocalHeader checksum_b global offset | `compute_checksum_b(hdr, (archive_id << 30) + offset)` == stored; verified 800/800 (31650), 4520/4520 (2.5.1 client), 400/400 (38644). NOT `archive_id * 2^38 + offset` (idx segment_size is a different quantity) |
 
 Byte-identical reference: a client-written gen-2 entry (`59cad02d...` →
 key field `1b856f76...`, enc_size 13061932). See
