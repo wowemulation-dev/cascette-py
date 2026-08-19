@@ -49,11 +49,19 @@ class ThreadPoolHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, server_address, RequestHandlerClass, pool_size):
+    def __init__(self, server_address, RequestHandlerClass, pool_size, max_concurrent_reads=0):
         super().__init__(server_address, RequestHandlerClass)
         self._pool = ThreadPoolExecutor(max_workers=pool_size)
         self._pool_size = pool_size
-
+        # Global cap on in-flight file reads. The WoW client opens up to
+        # 12 parallel Range connections; against a USB-attached mirror this
+        # can overwhelm the bridge (repeated SuperSpeed resets + I/O errors
+        # observed 2026-08-19). 0 = unlimited.
+        self.read_semaphore = (
+            threading.BoundedSemaphore(max_concurrent_reads)
+            if max_concurrent_reads > 0
+            else None
+        )
     def process_request(self, request, client_address):
         """Submit each request to the thread pool instead of spawning a thread."""
         self._pool.submit(self._process_request_thread, request, client_address)
@@ -84,7 +92,6 @@ class ThreadPoolHTTPServer(ThreadingMixIn, HTTPServer):
     def server_close(self):
         super().server_close()
         self._pool.shutdown(wait=False)
-
 
 class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
     """SimpleHTTPRequestHandler with Range header support.
@@ -211,11 +218,46 @@ class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
         normal HTTP behavior and not server bugs, but the default
         threading server prints a full traceback for each, drowning the
         access log. We log a single line and move on.
+
+        With ``--throttle-kbps`` set, the copy is paced to that per-
+        connection rate. With ``--max-concurrent-reads`` set, the global
+        semaphore gates how many Range responses read the disk at once.
         """
+        sem = getattr(self.server, "read_semaphore", None)
+        throttle_bytes_per_s = getattr(self.server, "throttle_bytes_per_s", 0)
+        acquired = False
+        if sem is not None:
+            sem.acquire()
+            acquired = True
         try:
-            super().copyfile(source, outputfile)
+            if throttle_bytes_per_s > 0:
+                self._copyfile_throttled(source, outputfile, throttle_bytes_per_s)
+            else:
+                super().copyfile(source, outputfile)
         except (BrokenPipeError, ConnectionResetError) as exc:
             self.log_message('client disconnected mid-stream (%s)', type(exc).__name__)
+        finally:
+            if acquired:
+                sem.release()
+
+    @staticmethod
+    def _copyfile_throttled(source, outputfile, bytes_per_s):
+        """Paced copy at bytes_per_s, reading in 64 KiB chunks.
+
+        The sleep keeps the read rate (and thus the load on a USB-
+        attached mirror drive) bounded per connection."""
+        import time
+        chunk = 64 * 1024
+        min_interval = chunk / bytes_per_s
+        while True:
+            start = time.monotonic()
+            data = source.read(chunk)
+            if not data:
+                break
+            outputfile.write(data)
+            elapsed = time.monotonic() - start
+            if elapsed < min_interval:
+                time.sleep(min_interval - elapsed)
 
     def handle_one_request(self):
         """Same wrapper for request-line read disconnects."""
@@ -238,9 +280,20 @@ class _BoundedFile:
             return b""
         if size < 0 or size > self._remaining:
             size = self._remaining
-        data = self._f.read(size)
-        self._remaining -= len(data)
-        return data
+        # Retry transient read errors. The USB-attached mirror throws
+        # intermittent OSError (Errno 5) on sectors the bridge drops under
+        # load (2026-08-19); a bounded retry usually gets the data.
+        last_exc = None
+        for attempt in range(3):
+            try:
+                data = self._f.read(size)
+                self._remaining -= len(data)
+                return data
+            except OSError as exc:
+                last_exc = exc
+                time.sleep(0.25 * (attempt + 1))
+                self._f.seek(self._f.tell())
+        raise last_exc
 
     def close(self):
         self._f.close()
