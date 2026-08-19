@@ -570,8 +570,8 @@ under `_classic_era_` (B11 fix, `default_subfolder`).
 
 ## 12. 2.5 (TBC Classic) Build Verification Matrix
 
-The full set of 2.5.x Burning Crusade Classic builds (product `wow_classic`),
-to iterate for installation verification following the same gates as §8/§10/§11:
+The full set of 2.5.x Burning Crusade Classic builds, to iterate for
+installation verification following the same gates as §8/§10/§11:
 install, F1-F6 format checks, cascette-rs cross-check, client-run acceptance
 (login UI, 0 CDN requests), container format versions recorded in the
 `build_formats` registry, and archival of the pristine install.
@@ -582,6 +582,10 @@ opcode/update-field lineage groups 1.14.0-1.14.2 under `V2_5_1_38707` and
 formats: download manifest v3, MFST/TSFM root (`\x02\x00\x00\x00` magic), 26
 tags, ~267k-269k download entries, no VFS/TVFS layer (verified on 2.5.1.38707,
 2.5.2.39926, 2.5.3.41812, 2.5.4.42800, 2.5.4.44400).
+
+Product codes: 2.5.1-2.5.4 (builds 38644-44833) use `wow_classic`;
+**2.5.5 and up (builds 65340+) use `wow_anniversary`** (WoW Anniversary
+Edition, 2026-era). The two groups are listed separately below.
 
 CDN = mirror has the build's CDN data. All 40 builds in 2.5.1-2.5.4 are on
 the mirror; the 22 builds in 2.5.5-2.5.6 (2026-era, builds 65340+) are NOT on
@@ -637,33 +641,34 @@ per the agent layout).
 | 44400 | 2.5.4 | wow_classic | wow_classic | Y | Y | Jun 30, 2022 | ⏳ pending |
 | 44833 | 2.5.4 | wow_classic | wow_classic | Y | Y | Jul 27, 2022 | ⏳ pending |
 
-### 2.5.5 / 2.5.6 (2026-era, not yet on the mirror)
+### 2.5.5 / 2.5.6 (wow_anniversary, 2026-era, not yet on the mirror)
 
-The 2.5.5/2.5.6 line resumes in 2026 (builds 65340+). These 22 builds are in
-the database but their CDN data is NOT on the mirror yet; they are listed for
-completeness and will become iterable once the mirror syncs them.
+The 2.5.5/2.5.6 line resumes in 2026 (builds 65340+) under the
+`wow_anniversary` product code (WoW Anniversary Edition). These 22 builds
+are in the database but their CDN data is NOT on the mirror yet; they are
+listed for completeness and will become iterable once the mirror syncs them.
 
 | Build | Patch | Product(s) | Use product | CDN | WPP | Date | Verification |
 |-------|-------|------------|-------------|-----|-----|------|--------------|
-| 65340 | 2.5.5 | wow_classic | wow_classic | – | – | Jan 14, 2026 | ⏳ pending |
-| 65417 | 2.5.5 | wow_classic | wow_classic | – | Y | Jan 15, 2026 | ⏳ pending |
-| 65463 | 2.5.5 | wow_classic | wow_classic | – | – | Jan 22, 2026 | ⏳ pending |
-| 65534 | 2.5.5 | wow_classic | wow_classic | – | Y | Jan 24, 2026 | ⏳ pending |
-| 65676 | 2.5.5 | wow_classic | wow_classic | – | Y | Feb 5, 2026 | ⏳ pending |
-| 65795 | 2.5.5 | wow_classic | wow_classic | – | Y | Feb 7, 2026 | ⏳ pending |
-| 65895 | 2.5.5 | wow_classic | wow_classic | – | Y | Feb 13, 2026 | ⏳ pending |
-| 66150 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 4, 2026 | ⏳ pending |
-| 66265 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 5, 2026 | ⏳ pending |
-| 66383 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 13, 2026 | ⏳ pending |
-| 66567 | 2.5.5 | wow_classic | wow_classic | – | Y | Mar 23, 2026 | ⏳ pending |
-| 66765 | 2.5.5 | wow_classic | wow_classic | – | Y | Apr 2, 2026 | ⏳ pending |
-| 67157 | 2.5.5 | wow_classic | wow_classic | – | Y | Apr 27, 2026 | ⏳ pending |
-| 67511 | 2.5.5 | wow_classic | wow_classic | – | Y | May 14, 2026 | ⏳ pending |
-| 67852 | 2.5.5 | wow_classic | wow_classic | – | Y | Jun 2, 2026 | ⏳ pending |
-| 68101 | 2.5.5 | wow_classic | wow_classic | – | Y | Jun 11, 2026 | ⏳ pending |
-| 68502 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 7, 2026 | ⏳ pending |
-| 68575 | 2.5.5 | wow_classic | wow_classic | – | – | Jul 8, 2026 | ⏳ pending |
-| 68749 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 16, 2026 | ⏳ pending |
-| 68775 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 17, 2026 | ⏳ pending |
-| 68941 | 2.5.6 | wow_classic | wow_classic | – | – | Jul 28, 2026 | ⏳ pending |
-| 69110 | 2.5.6 | wow_classic | wow_classic | – | – | (unknown) | ⏳ pending |
+| 65340 | 2.5.5 | wow_anniversary | wow_anniversary | – | – | 2026-01-14 | ⏳ pending |
+| 65417 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-01-15 | ⏳ pending |
+| 65463 | 2.5.5 | wow_anniversary | wow_anniversary | – | – | 2026-01-22 | ⏳ pending |
+| 65534 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-01-24 | ⏳ pending |
+| 65676 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-02-05 | ⏳ pending |
+| 65795 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-02-07 | ⏳ pending |
+| 65895 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-02-13 | ⏳ pending |
+| 66150 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-03-04 | ⏳ pending |
+| 66265 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-03-05 | ⏳ pending |
+| 66383 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-03-13 | ⏳ pending |
+| 66567 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-03-23 | ⏳ pending |
+| 66765 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-04-02 | ⏳ pending |
+| 67157 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-04-27 | ⏳ pending |
+| 67511 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-05-14 | ⏳ pending |
+| 67852 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-06-02 | ⏳ pending |
+| 68101 | 2.5.5 | wow_anniversary | wow_anniversary | – | Y | 2026-06-11 | ⏳ pending |
+| 68502 | 2.5.6 | wow_anniversary | wow_anniversary | – | – | 2026-07-07 | ⏳ pending |
+| 68575 | 2.5.5 | wow_anniversary | wow_anniversary | – | – | 2026-07-08 | ⏳ pending |
+| 68749 | 2.5.6 | wow_anniversary | wow_anniversary | – | – | 2026-07-16 | ⏳ pending |
+| 68775 | 2.5.6 | wow_anniversary | wow_anniversary | – | – | 2026-07-17 | ⏳ pending |
+| 68941 | 2.5.6 | wow_anniversary | wow_anniversary | – | – | 2026-07-28 | ⏳ pending |
+| 69110 | 2.5.6 | wow_anniversary | wow_anniversary | – | – | (unknown) | ⏳ pending |
