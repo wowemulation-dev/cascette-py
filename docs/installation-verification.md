@@ -62,7 +62,7 @@ Checks performed:
 | F3 | `encoded_size` includes the 30-byte header | idx size == 30 + BLTE payload size |
 | F4 | Key field = full 16-byte reversed key | `ekey[::-1]` == header field |
 | F5 | IDX V7 guarded-block hashes | `parse_local_idx_file` returns without warnings |
-| F6 | Reconstruction keys hash to bucket (seed 1) | `compute_bucket(key[:9], seed=1)` == header slot |
+| F6 | Keys hash to their bucket (seed 0 = writer formula) | `compute_bucket(key[:9], seed=0)` == idx bucket; seed 1 is a doc artifact (2/1600 on 38644) |
 
 Byte-identical reference: a client-written gen-2 entry (`59cad02d...` →
 key field `1b856f76...`, enc_size 13061932). See
