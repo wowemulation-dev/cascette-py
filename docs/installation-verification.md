@@ -598,6 +598,18 @@ written by the same install path with loose files under the product's base
 directory (no `_classic_era_` subfolder — `wow_classic` uses the install root
 per the agent layout).
 
+**Verification plan**: iterate the first and last build of each patch
+boundary — format changes typically land at the start or end of a patch,
+so boundary builds cover the format-drift surface with 8 verifications
+instead of 40. The boundary set is:
+
+| Boundary | First | Last |
+|----------|-------|------|
+| 2.5.1 | 38644 (May 14, 2021) | 39640 (Aug 19, 2021) |
+| 2.5.2 | 39926 (Aug 31, 2021) | 41510 (Jan 3, 2022) |
+| 2.5.3 | 41812 (Jan 18, 2022) | 42598 (Mar 7, 2022) |
+| 2.5.4 | 42800 (Mar 22, 2022) | 44833 (Jul 27, 2022) |
+
 | Build | Patch | Product(s) | Use product | CDN | WPP | Date | Verification |
 |-------|-------|------------|-------------|-----|-----|------|--------------|
 | 38644 | 2.5.1 | wow_classic | wow_classic | Y | Y | May 14, 2021 | ⏳ pending |
