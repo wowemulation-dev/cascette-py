@@ -1070,11 +1070,13 @@ def ribbit_files(
             raise click.Abort()
 
         # --- versions BPSV ---
-        # Type tags are case-sensitive: STRING / DEC / HEX. "String:0" for
-        # VersionsName is a fatal assert in the client's FormatHeader.
+        # Type tags: STRING / DEC / HEX. VersionsName uses mixed-case
+        # "String" on the live CDN (RE: macOS Agent version_fetcher FUN_004a957f
+        # and observed CDN data); the client matches type names
+        # case-insensitively (_stricmp), so the case is not fatal.
         versions_header = (
             "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|"
-            "KeyRing!HEX:16|BuildId!DEC:4|VersionsName!STRING:0|"
+            "KeyRing!HEX:16|BuildId!DEC:4|VersionsName!String:0|"
             "ProductConfig!HEX:16"
         )
         versions_lines = [versions_header, f"## seqn = {seqn_value}"]
@@ -1442,7 +1444,7 @@ def export_ribbit(
         # versions BPSV
         versions_lines = [
             "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|KeyRing!HEX:16|"
-            "BuildId!DEC:4|VersionsName!STRING:0|ProductConfig!HEX:16",
+            "BuildId!DEC:4|VersionsName!String:0|ProductConfig!HEX:16",
             "## seqn = 9999999",
         ]
         for build, bcfg, ccfg, version in builds:
