@@ -21,7 +21,7 @@ class TestCompressionMode:
         """Test CompressionMode enum values."""
         assert CompressionMode.NONE == "N"
         assert CompressionMode.ZLIB == "Z"
-        assert CompressionMode.LZ4 == "L"
+        assert CompressionMode.LZ4 == "4"  # RE (Battle.net-Setup): '4' is LZ4
 
 
 class TestEncryptionType:

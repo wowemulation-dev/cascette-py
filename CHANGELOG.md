@@ -43,6 +43,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so resumed installs append after existing data instead of overwriting it.
 ### Fixed
 
+- BLTE '4' (LZ4) chunks now use the bnl stream framing verified against the
+  Battle.net-Setup binary: a 10-byte header (format 0x01, BE32 compressed
+  total, BE32 decompressed total, block-size exponent k with 0x400 < 2^k
+  <= 0x10000) followed by back-to-back raw LZ4 blocks with a 64 KiB
+  dictionary window. Previously the codec used `lz4.block`'s single-block
+  format (4-byte LE size prefix + one block) under mode byte "L", which
+  matched no Blizzard binary; the mode byte is now "4". Multi-block
+  payloads, empty input (header-only), and the 64 KiB dict window are
+  supported, with regression vectors captured from the cascette-rs
+  (Rust, lz4_flex) encoder output.
 - `.build.info` writer now emits the 14-column Agent.exe header (no KeyRing
   column). The previous 15-column header would misalign Product during the
   client's PSV parse. Product is now the requested TACT product code

@@ -8,11 +8,15 @@ import pytest
 
 from cascette_tools.core.types import CompressionMode, EncryptionType
 from cascette_tools.formats.blte import (
+    LZ4_DEFAULT_BLOCK_SIZE,
+    LZ4_HEADER_SIZE,
     BLTEChunk,
     BLTEFile,
     BLTEHeader,
     BLTEParser,
     TACTKeyStore,
+    _compress_lz4_bnl,
+    _decompress_lz4_bnl,
     decompress_blte,
     is_blte,
 )
@@ -873,13 +877,18 @@ class TestBLTEParserUncoveredPaths:
             parser.parse(blte_data)
 
     def test_lz4_decompression(self):
-        """LZ4 decompression in _decompress_block_data (lines 428-435)."""
-        import lz4.block
-
+        """LZ4 decompression with bnl stream framing (mode byte '4')."""
         raw = b"lz4 test data " * 10
-        compressed = lz4.block.compress(raw)
+        payload = _compress_lz4_bnl(raw)
 
-        blte_data = b"BLTE" + struct.pack(">I", 0) + b"L" + compressed
+        # bnl header: format 0x01, BE32 compressed/decompressed totals,
+        # exponent k. RE: DecoderZ::Decode 0x4e65b0.
+        assert payload[0] == 0x01
+        assert int.from_bytes(payload[1:5], "big") + 10 == len(payload)
+        assert int.from_bytes(payload[5:9], "big") == len(raw)
+        assert payload[9] == 14  # default block 2^14 = 16 KiB
+
+        blte_data = b"BLTE" + struct.pack(">I", 0) + b"4" + payload
 
         parser = BLTEParser()
         blte_file = parser.parse(blte_data)
@@ -888,6 +897,73 @@ class TestBLTEParserUncoveredPaths:
         decompressed = parser.decompress(blte_file)
         assert decompressed == raw
 
+    def test_lz4_decompression_cross_repo_single(self):
+        """Decode a cascette-rs (Rust, lz4_flex) encoded single-block '4' payload."""
+        # gen_lz4_cross example output; decompresses to bytes(i & 0xFF).
+        payload = bytes.fromhex(
+            "0100000112000007d00efff1000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
+            "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+            "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff0001ffffffffffffbd60cacbcccdcecf"
+        )
+        expected = bytes(i & 0xFF for i in range(2000))
+        assert _decompress_lz4_bnl(payload) == expected
+
+    def test_lz4_decompression_cross_repo_multi(self):
+        """Decode a cascette-rs encoded 256-byte chunk (block + dict walk)."""
+        # First chunk of gen_lz4_cross's multi-chunk container.
+        payload = bytes.fromhex(
+            "0100000102000001000ef0f1000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
+            "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+            "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+        )
+        expected = bytes(i & 0xFF for i in range(256))
+        assert _decompress_lz4_bnl(payload) == expected
+
+    def test_lz4_multi_block_dict_window(self):
+        """Multi-block payload: blocks reference the preceding 64 KiB of output."""
+        # 5 x 16 KiB + tail; the compressor's dict-tail makes later blocks
+        # reference earlier output, exercising the decoder's dict continuity.
+        data = bytes(((i * 31 + i // 64) & 0xFF) for i in range(5 * LZ4_DEFAULT_BLOCK_SIZE + 100))
+        payload = _compress_lz4_bnl(data)
+        assert len(payload) < len(data), "should actually compress"
+        assert _decompress_lz4_bnl(payload) == data
+
+    def test_lz4_empty_round_trip(self):
+        """Empty input produces a header-only payload; both totals are zero."""
+        payload = _compress_lz4_bnl(b"")
+        assert len(payload) == LZ4_HEADER_SIZE
+        assert int.from_bytes(payload[1:5], "big") == 0
+        assert int.from_bytes(payload[5:9], "big") == 0
+        assert _decompress_lz4_bnl(payload) == b""
+
+    def test_lz4_rejects_bad_format(self):
+        """Header format byte must be 0x01."""
+        payload = _compress_lz4_bnl(b"content")
+        payload = bytes([0x02]) + payload[1:]
+        with pytest.raises(ValueError, match="unsupported format byte"):
+            _decompress_lz4_bnl(payload)
+
+    def test_lz4_rejects_bad_exponent(self):
+        """2^k must satisfy 0x400 < 2^k <= 0x10000 (k in 11..16)."""
+        for bad_k in (9, 10, 17):
+            payload = _compress_lz4_bnl(b"content")
+            payload = payload[:9] + bytes([bad_k]) + payload[10:]
+            with pytest.raises(ValueError, match="block size"):
+                _decompress_lz4_bnl(payload)
+
+    def test_lz4_rejects_compressed_total_mismatch(self):
+        """Header compressed total must equal the payload length minus 10."""
+        payload = _compress_lz4_bnl(b"content")
+        wrong = int.from_bytes(payload[1:5], "big") + 1
+        payload = payload[:1] + wrong.to_bytes(4, "big") + payload[5:]
+        with pytest.raises(ValueError, match="compressed total"):
+            _decompress_lz4_bnl(payload)
     def test_unsupported_decompression_mode_raises(self):
         """_decompress_block_data with ENCRYPTED mode raises ValueError (line 438-439)."""
         # Calling _decompress_block_data with ENCRYPTED mode directly raises
@@ -1237,14 +1313,15 @@ class TestBLTEParserUncoveredPaths:
             )  # 32-byte key (wrong)
 
     def test_lz4_decompression_failure(self):
-        """Corrupt LZ4 data raises ValueError wrapping lz4 error (lines 434-435)."""
-        corrupt_lz4 = b"L" + b"\xff" * 20  # 'L' mode + corrupt lz4 stream
+        """Corrupt LZ4 data raises ValueError (mode byte '4')."""
+        # All-0xFF payload: header format byte is not 0x01.
+        corrupt_lz4 = b"4" + b"\xff" * 20
         blte_data = b"BLTE" + struct.pack(">I", 0) + corrupt_lz4
 
         parser = BLTEParser()
         blte_file = parser.parse(blte_data)
         with pytest.raises(
-            ValueError, match="(LZ4 decompression failed|Failed to decompress)"
+            ValueError, match="(unsupported format byte|LZ4 decompression failed|Failed to decompress)"
         ):
             parser.decompress(blte_file)
 

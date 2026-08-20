@@ -23,6 +23,151 @@ except ImportError:
     lz4 = None  # type: ignore[assignment]
     has_lz4 = False
 
+# BLTE '4' (LZ4) stream framing, verified against the Battle.net-Setup
+# binary (Ghidra RE 2026-08-18): a 10-byte header (format 0x01, BE32
+# compressed total, BE32 decompressed total, block-size exponent k with
+# 0x400 < 2^k <= 0x10000) followed by back-to-back raw LZ4 blocks.
+# Non-final blocks decompress to exactly 2^k bytes; matches may reference
+# the preceding 64 KiB of output. This replaces the prior single-block
+# lz4.block format (4-byte LE size prefix + one block), which matched no
+# Blizzard binary.
+LZ4_DEFAULT_BLOCK_SIZE = 0x4000
+LZ4_DICT_WINDOW = 0x10000
+LZ4_HEADER_SIZE = 10
+MAX_DECOMPRESSION_SIZE = 1024**3  # 1 GiB
+
+
+def _compress_lz4_bnl(data: bytes) -> bytes:
+    """Compress data into the bnl LZ4 stream framing."""
+    if not has_lz4 or lz4 is None:
+        raise ValueError("LZ4 support not available - install lz4")
+
+    blocks = bytearray()
+    dict_tail = b""
+    offset = 0
+    while offset < len(data):
+        n = min(LZ4_DEFAULT_BLOCK_SIZE, len(data) - offset)
+        block = lz4.block.compress(data[offset : offset + n], store_size=False, dict=dict_tail)
+        blocks.extend(block)
+        # Maintain the output tail as the dictionary window for the next block.
+        dict_tail = (dict_tail + data[offset : offset + n])[-LZ4_DICT_WINDOW:]
+        offset += n
+
+    # Empty input produces the header alone (both totals zero).
+    exponent = (LZ4_DEFAULT_BLOCK_SIZE.bit_length() - 1)  # 2^14 = 16 KiB
+    return (
+        b"\x01"
+        + len(blocks).to_bytes(4, "big")
+        + len(data).to_bytes(4, "big")
+        + bytes([exponent])
+        + bytes(blocks)
+    )
+
+
+def _decompress_lz4_bnl(data: bytes) -> bytes:
+    """Decompress a bnl-framed LZ4 payload."""
+    if not has_lz4 or lz4 is None:
+        raise ValueError("LZ4 support not available - install lz4")
+
+    if len(data) < LZ4_HEADER_SIZE:
+        raise ValueError("data too short for the 10-byte bnl header")
+
+    if data[0] != 0x01:
+        raise ValueError(f"unsupported format byte 0x{data[0]:02X}")
+
+    compressed_total = int.from_bytes(data[1:5], "big")
+    decompressed_total = int.from_bytes(data[5:9], "big")
+    exponent = data[9]
+    if exponent >= 32:
+        raise ValueError(f"block-size exponent {exponent} out of range")
+    block_size = 1 << exponent
+    # RE (DecoderZ::Decode @ lz4decode.cpp:0x8e): 0x400 < 2^k <= 0x10000.
+    if block_size <= 0x400 or block_size > 0x10000:
+        raise ValueError(f"block size 0x{block_size:X} out of range (0x800..=0x10000)")
+
+    if decompressed_total > MAX_DECOMPRESSION_SIZE:
+        raise ValueError(f"decompressed size {decompressed_total} exceeds limit")
+
+    if compressed_total + LZ4_HEADER_SIZE != len(data):
+        raise ValueError("header compressed total does not match payload size")
+
+    src = data[LZ4_HEADER_SIZE:]
+    src_pos = 0
+    output = bytearray()
+
+    while len(output) < decompressed_total:
+        cap = min(decompressed_total - len(output), block_size)
+
+        # Walk one block's LZ4 token stream to find its input extent. A block
+        # ends when its output reaches the cap or its literals end at input
+        # end (the framing invariant of the streaming core).
+        ip = 0
+        block_out = 0
+        while True:
+            if src_pos + ip >= compressed_total:
+                raise ValueError("truncated block stream")
+            token = src[src_pos + ip]
+            ip += 1
+
+            lit_len = token >> 4
+            if lit_len == 15:
+                while True:
+                    if src_pos + ip >= compressed_total:
+                        raise ValueError("truncated literal length")
+                    ext = src[src_pos + ip]
+                    ip += 1
+                    lit_len += ext
+                    if ext != 255:
+                        break
+
+            if src_pos + ip + lit_len > compressed_total:
+                raise ValueError("literals exceed block stream")
+            ip += lit_len
+            block_out += lit_len
+            if block_out > cap:
+                raise ValueError("block output exceeds cap")
+
+            if block_out == cap or src_pos + ip == compressed_total:
+                break
+
+            # Match part: 2-byte offset + optional length extension.
+            if src_pos + ip + 2 > compressed_total:
+                raise ValueError("truncated match offset")
+            ip += 2
+            match_len = token & 0x0F
+            if match_len == 15:
+                while True:
+                    if src_pos + ip >= compressed_total:
+                        raise ValueError("truncated match length")
+                    ext = src[src_pos + ip]
+                    ip += 1
+                    match_len += ext
+                    if ext != 255:
+                        break
+            block_out += match_len + 4
+            if block_out > cap:
+                raise ValueError("block output exceeds cap")
+
+        # Decode with dictionary continuity: matches may reference the
+        # preceding 64 KiB of already-produced output.
+        dict_tail = bytes(output[-LZ4_DICT_WINDOW:])
+        block = src[src_pos : src_pos + ip]
+        try:
+            decoded = lz4.block.decompress(block, uncompressed_size=cap, dict=dict_tail)
+        except Exception as e:
+            raise ValueError(f"LZ4 decompression failed: {e}") from e
+
+        if len(decoded) != cap:
+            raise ValueError(f"block decompressed to {len(decoded)} bytes, expected {cap}")
+
+        output.extend(decoded)
+        src_pos += ip
+
+    if src_pos != compressed_total:
+        raise ValueError("trailing bytes after the final block")
+
+    return bytes(output)
+
 try:
     from Crypto.Cipher import ARC4, Salsa20  # type: ignore[import-untyped]
 
@@ -460,13 +605,7 @@ class BLTEParser(FormatParser[BLTEFile]):
             except zlib.error as e:
                 raise ValueError(f"ZLIB decompression failed: {e}") from e
         elif compression_mode == CompressionMode.LZ4:
-            if not has_lz4 or lz4 is None:
-                raise ValueError("LZ4 support not available - install lz4")
-            try:
-                # Type ignore for optional lz4 dependency - decompress returns bytes
-                return lz4.block.decompress(data)  # type: ignore[attr-defined,no-any-return]
-            except Exception as e:
-                raise ValueError(f"LZ4 decompression failed: {e}") from e
+            return _decompress_lz4_bnl(data)
         elif compression_mode == CompressionMode.FRAME:
             return self._decompress_frame(data)
         else:
@@ -616,9 +755,8 @@ class BLTEBuilder:
         compressed_data: bytes = data
         if compression == CompressionMode.ZLIB:
             compressed_data = zlib.compress(data)
-        elif compression == CompressionMode.LZ4 and has_lz4:
-            # Type ignore for optional lz4 dependency
-            compressed_data = bytes(lz4.block.compress(data))  # type: ignore[attr-defined]
+        elif compression == CompressionMode.LZ4:
+            compressed_data = _compress_lz4_bnl(data)
 
         # Create chunk
         chunk = BLTEChunk(
@@ -659,9 +797,8 @@ class BLTEBuilder:
             compressed_data: bytes = data
             if compression == CompressionMode.ZLIB:
                 compressed_data = zlib.compress(data)
-            elif compression == CompressionMode.LZ4 and has_lz4:
-                # Type ignore for optional lz4 dependency
-                compressed_data = bytes(lz4.block.compress(data))  # type: ignore[attr-defined]
+            elif compression == CompressionMode.LZ4:
+                compressed_data = _compress_lz4_bnl(data)
 
             # Create chunk
             # compressed_size includes the 1-byte mode prefix written by build()
@@ -710,9 +847,8 @@ class BLTEBuilder:
             compressed_data: bytes = data
             if compression == CompressionMode.ZLIB:
                 compressed_data = zlib.compress(data)
-            elif compression == CompressionMode.LZ4 and has_lz4:
-                # Type ignore for optional lz4 dependency
-                compressed_data = bytes(lz4.block.compress(data))  # type: ignore[attr-defined]
+            elif compression == CompressionMode.LZ4:
+                compressed_data = _compress_lz4_bnl(data)
 
             # Create chunk with both checksums
             # compressed_size includes the 1-byte mode prefix written by build()

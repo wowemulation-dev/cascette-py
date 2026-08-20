@@ -10,7 +10,7 @@ class CompressionMode(StrEnum):
 
     NONE = "N"
     ZLIB = "Z"
-    LZ4 = "L"
+    LZ4 = "4"  # RE (Battle.net-Setup): mode byte '4' is LZ4; was "L" (matched no binary)
     ENCRYPTED = "E"
     FRAME = "F"
 
