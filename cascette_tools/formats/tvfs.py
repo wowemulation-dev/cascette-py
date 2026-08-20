@@ -516,24 +516,60 @@ class TVFSV3File(BaseModel):
         default_factory=list, description="Container file table entries"
     )
     est_specs: list[str] = Field(default_factory=list, description="Encoding specs")
-
-    def cft_ekey_set(self) -> set[bytes]:
-        """All distinct ekeys referenced by the container file table."""
-        return {e.ekey for e in self.container_entries}
+    # Raw CFT bytes retained for offset-addressed ekey resolution. The CFT
+    # entry stride is NOT fixed: it can be a flat 9-byte ekey array (patched
+    # VFS shards, 1.15.4+) or a wider per-entry record. Resolution reads the
+    # 9-byte ekey directly at each span's cft_offset.
+    cft_raw: bytes = Field(default=b"", description="Raw container file table bytes")
 
     def path_to_ekey(self) -> dict[str, bytes]:
-        """Map file path -> ekey via path table -> VFS span -> CFT lookup."""
+        """Map file path -> ekey via path table -> VFS span -> CFT lookup.
+
+        Derives the true CFT entry stride empirically as the GCD of all span
+        cft_offsets. Handles both the fixed-stride layout (spans align to the
+        entry size) and the flat 9-byte ekey array (patched VFS shards on
+        1.15.4+, where spans align to 9 = ekey_size and the parser's
+        flag-derived entry size does not apply)."""
+        if not self.cft_raw:
+            return {}  # cft_raw not populated; caller used the model directly
         by_offset = {e.offset: e for e in self.vfs_entries}
-        cft_by_offset = {e.offset: e for e in self.container_entries}
         result: dict[str, bytes] = {}
+        # Collect all span offsets to derive the stride (GCD). A single span
+        # at offset 0 (tiny manifests) has a degenerate GCD of 0; fall back
+        # to ekey_size for those.
+        span_offsets = [
+            s.cft_offset
+            for pf in self.path_files
+            if (v := by_offset.get(pf.vfs_offset))
+            for s in v.spans
+        ]
+        if not span_offsets:
+            return {}
+        import math
+        stride = 0
+        for off in span_offsets:
+            stride = math.gcd(stride, off)
+        if stride == 0:
+            stride = self.header.ekey_size
+        cft_len = len(self.cft_raw)
         for pf in self.path_files:
             vfs = by_offset.get(pf.vfs_offset)
             if not vfs or not vfs.spans:
                 continue
-            cft = cft_by_offset.get(vfs.spans[0].cft_offset)
-            if cft:
-                result[pf.path] = cft.ekey
+            off = vfs.spans[0].cft_offset
+            # Guard: the offset must fall within the CFT. A misaligned offset
+            # (not a multiple of the stride) indicates a layout we cannot
+            # resolve; skip rather than read garbage.
+            if off < 0 or off >= cft_len or off % stride != 0:
+                continue
+            ekey = self.cft_raw[off : off + self.header.ekey_size]
+            if len(ekey) == self.header.ekey_size and any(ekey):
+                result[pf.path] = ekey
         return result
+    def cft_ekey_set(self) -> set[bytes]:
+        """All distinct ekeys referenced by the container file table."""
+        return {e.ekey for e in self.container_entries}
+
 
     def __str__(self) -> str:
         """String representation."""
@@ -582,12 +618,16 @@ class TVFSV3Parser(FormatParser[TVFSV3File]):
                 raw, header.est_table_offset, header.est_table_size or 0
             )
 
+        cft_raw = raw[
+            header.cft_table_offset : header.cft_table_offset + header.cft_table_size
+        ]
         return TVFSV3File(
             header=header,
             path_files=path_files,
             vfs_entries=vfs_entries,
             container_entries=container_entries,
             est_specs=est_specs,
+            cft_raw=cft_raw,
         )
 
     def build(self, obj: TVFSV3File) -> bytes:

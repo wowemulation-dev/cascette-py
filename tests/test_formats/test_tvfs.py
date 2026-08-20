@@ -1017,3 +1017,92 @@ class TestTVFSV3Parser:
         data = b"XXXX" + data[4:]
         with pytest.raises(ValueError):
             TVFSV3Parser().parse(data)
+
+    def test_resolves_flat_cft_patched_vfs(self):
+        """Resolution handles the flat 9-byte ekey CFT (1.15.4+ patched VFS).
+
+        Patched VFS shards store the CFT as a flat array of 9-byte ekeys;
+        span cft_offsets are multiples of ekey_size (9), NOT of the
+        flag-derived entry size (27 with flags=0x7). The GCD-derived stride
+        must resolve every span offset."""
+        # Build a TVFS with a flat 9-byte CFT: 6 ekeys, spans at offsets
+        # 0, 9, 18, 27, 36, 45 (2 full + 2 partial 27-byte "entries").
+        ekeys = [bytes([i + 1]) * 9 for i in range(6)]
+        cft_data = b"".join(ekeys)
+        cft_sz = len(cft_data)
+        cft_offs_size = 1 if cft_sz <= 0xFF else (2 if cft_sz <= 0xFFFF else 3)
+
+        # VFS table: 6 single-span entries pointing at each 9-byte ekey
+        vfs_data = b""
+        for i in range(6):
+            vfs_data += b"\x01"  # span_count
+            vfs_data += (0).to_bytes(4, "big")  # file_offset
+            vfs_data += (100).to_bytes(4, "big")  # span_length
+            vfs_data += (i * 9).to_bytes(cft_offs_size, "big")
+
+        # Path table: one path per span
+        path_data = b""
+        for i in range(6):
+            name = f"file{i}".encode()
+            path_data += b"\x00" + bytes([len(name)]) + name
+            path_data += b"\xff" + (i * (1 + 8 + cft_offs_size)).to_bytes(4, "big")
+
+        path_off = 46
+        path_sz = len(path_data)
+        cft_off = path_off + path_sz
+        vfs_off = cft_off + cft_sz
+
+        header = bytearray()
+        header += b"TVFS"
+        header += bytes([1, 46, 9, 9])
+        header += (0x07).to_bytes(4, "big")  # flags: ckey + est + patch
+        header += path_off.to_bytes(4, "big") + path_sz.to_bytes(4, "big")
+        header += vfs_off.to_bytes(4, "big") + len(vfs_data).to_bytes(4, "big")
+        header += cft_off.to_bytes(4, "big") + cft_sz.to_bytes(4, "big")
+        header += (0).to_bytes(2, "big")  # max_depth
+        header += (0).to_bytes(4, "big") + (0).to_bytes(4, "big")  # est off/sz
+        data = bytes(header) + path_data + cft_data + vfs_data
+
+        tf = TVFSV3Parser().parse(data)
+        assert len(tf.path_files) == 6
+        p2e = tf.path_to_ekey()
+        # Every span offset (0, 9, 18, 27, 36, 45) is a multiple of 9 but
+        # only 0 and 27 are multiples of the flag-derived entry size 27.
+        assert len(p2e) == 6
+        for i in range(6):
+            assert p2e[f"file{i}"] == ekeys[i]
+
+    def test_flat_cft_partial_align(self):
+        """A flat CFT with a non-multiple-of-27 span still resolves."""
+        # Mirrors the 1.15.4 patched shard: spans at 9 and 18 land mid-27.
+        ekeys = [bytes([i + 1]) * 9 for i in range(3)]
+        cft_data = b"".join(ekeys)
+        cft_sz = len(cft_data)
+        cft_offs_size = 1
+        vfs_data = b""
+        for off in (0, 9, 18):
+            vfs_data += b"\x01" + (0).to_bytes(4, "big") + (100).to_bytes(4, "big")
+            vfs_data += off.to_bytes(cft_offs_size, "big")
+        path_data = b""
+        for i in range(3):
+            name = f"f{i}".encode()
+            path_data += b"\x00" + bytes([len(name)]) + name
+            path_data += b"\xff" + (i * (1 + 8 + cft_offs_size)).to_bytes(4, "big")
+        path_off = 46
+        cft_off = path_off + len(path_data)
+        vfs_off = cft_off + cft_sz
+        header = bytearray()
+        header += b"TVFS"
+        header += bytes([1, 46, 9, 9])
+        header += (0x07).to_bytes(4, "big")
+        header += path_off.to_bytes(4, "big") + len(path_data).to_bytes(4, "big")
+        header += vfs_off.to_bytes(4, "big") + len(vfs_data).to_bytes(4, "big")
+        header += cft_off.to_bytes(4, "big") + cft_sz.to_bytes(4, "big")
+        header += (0).to_bytes(2, "big") + (0).to_bytes(4, "big") + (0).to_bytes(4, "big")
+        data = bytes(header) + path_data + cft_data + vfs_data
+        tf = TVFSV3Parser().parse(data)
+        p2e = tf.path_to_ekey()
+        assert len(p2e) == 3
+        assert p2e["f0"] == ekeys[0]
+        assert p2e["f1"] == ekeys[1]  # span at 9
+        assert p2e["f2"] == ekeys[2]  # span at 18
