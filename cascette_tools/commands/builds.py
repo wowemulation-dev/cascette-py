@@ -1244,12 +1244,22 @@ def scan_formats(
             ("root_version", "Root manifest (TVFS)"),
             ("install_version", "Install manifest"),
             ("download_version", "Download manifest"),
-            ("size_version", "Size manifest"),
+            ("size_version", "Size manifest version"),
+            ("size_present", "Size manifest (1=present, 0=predates)"),
             ("encoding_version", "Encoding file"),
             ("archive_index_version", "CDN archive index footer"),
             ("blte_magic", "BLTE magic"),
             ("vfs_version", "TVFS (VFS) version"),
             ("vfs_manifests", "VFS manifests"),
+            ("dl_flag_size", "Download flag_size (V2+)"),
+            ("dl_has_checksum", "Download has_checksum"),
+            ("dl_base_priority", "Download base_priority (V3+)"),
+            ("dl_hash_size", "Download hash/ekey size"),
+            ("dl_entries", "Download entry count"),
+            ("archives", "CDN base archives"),
+            ("patch_archives", "CDN patch archives"),
+            ("patch_config_present", "Patch config in build cfg"),
+            ("patch_manifest_present", "Patch manifest in build cfg"),
             ("idx_version", "Local KMT idx"),
             ("local_header_version", "Local file header"),
             ("segment_header_bytes", "Segment header"),
@@ -1270,11 +1280,21 @@ def scan_formats(
                 install_version=fmts.install_version,
                 download_version=fmts.download_version,
                 size_version=fmts.size_version,
+                size_present=fmts.size_present,
                 encoding_version=fmts.encoding_version,
                 archive_index_version=fmts.archive_index_version,
                 blte_magic=fmts.blte_magic,
                 vfs_version=fmts.vfs_version,
                 vfs_manifests=fmts.vfs_manifests,
+                dl_flag_size=fmts.dl_flag_size,
+                dl_has_checksum=fmts.dl_has_checksum,
+                dl_base_priority=fmts.dl_base_priority,
+                dl_hash_size=fmts.dl_hash_size,
+                dl_entries=fmts.dl_entries,
+                archives=fmts.archives,
+                patch_archives=fmts.patch_archives,
+                patch_config_present=fmts.patch_config_present,
+                patch_manifest_present=fmts.patch_manifest_present,
                 idx_version=fmts.idx_version,
                 local_header_version=fmts.local_header_version,
                 segment_header_bytes=fmts.segment_header_bytes,
@@ -1283,6 +1303,92 @@ def scan_formats(
             )
             action = "inserted" if inserted else "updated"
             console.print(f"[green]Recorded format versions ({action})[/green]")
+    except click.Abort:
+        raise
+    except Exception as e:
+        console.print(f"[red]Error: {e}[/red]")
+        if debug:
+            import traceback
+
+            console.print(traceback.format_exc())
+        raise click.Abort() from e
+
+
+@builds_group.command("loose-files")
+@click.argument("build_config", type=str)
+@click.argument("cdn_config", type=str)
+@click.option(
+    "--product",
+    "-r",
+    type=click.Choice(_ALL_PRODUCTS, case_sensitive=False),
+    default="wow_classic",
+    help="Product code for CDN path (default: wow_classic).",
+)
+@click.option(
+    "--region",
+    type=click.Choice(["us", "eu", "kr", "tw", "cn"]),
+    default="us",
+    help="CDN region (default: us).",
+)
+@click.option(
+    "--tags",
+    type=str,
+    default=None,
+    help="Comma-separated download tags to filter by (e.g. 'Windows,x86_64,enUS').",
+)
+@click.option(
+    "--paths",
+    is_flag=True,
+    help="Print every loose-file data path (one per line) instead of a summary.",
+)
+@click.pass_context
+def loose_files(
+    ctx: click.Context,
+    build_config: str,
+    cdn_config: str,
+    product: str,
+    region: str,
+    tags: str | None,
+    paths: bool,
+) -> None:
+    """List a build's loose content files (packed in no data archive).
+
+    On 8.3+ builds loose files come from the CDN config's file-index; older
+    builds (6.0-7.1, no file-index) are derived from the download manifest
+    as content EKeys absent from every data archive.
+
+    Examples:
+      cascette builds loose-files 2c9159a... c54b41b... --product wow
+      cascette builds loose-files 2c9159a... c54b41b... --paths \
+        --tags Windows,x86_64,enUS
+    """
+    config_obj, console, _, debug = _get_context_objects(ctx)
+
+    try:
+        from cascette_tools.core.types import Product as ProductEnum
+        from cascette_tools.database.build_formats import loose_files_for_build
+
+        product_enum = ProductEnum(product)
+        tag_filter = {t.strip() for t in tags.split(",")} if tags else None
+        console.print(f"Enumerating loose files for build config {build_config} ...")
+        loose = loose_files_for_build(
+            build_config,
+            cdn_config,
+            product=product_enum,
+            region=region,
+            tag_filter=tag_filter,
+        )
+        if paths:
+            for ekey in loose:
+                console.print(f"data/{ekey[0:2]}/{ekey[2:4]}/{ekey}")
+        else:
+            console.print(f"Loose files (not in archives): {len(loose)}")
+            for ekey in loose[:10]:
+                console.print(f"  data/{ekey[0:2]}/{ekey[2:4]}/{ekey}")
+            if len(loose) > 10:
+                console.print(
+                    f"  ... and {len(loose) - 10} more (use --paths to list all)"
+                )
     except click.Abort:
         raise
     except Exception as e:

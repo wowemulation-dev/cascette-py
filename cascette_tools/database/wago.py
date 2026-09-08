@@ -251,6 +251,7 @@ class WagoClient:
                     install_version INTEGER,     -- install manifest version
                     download_version INTEGER,    -- download manifest version
                     size_version INTEGER,        -- size manifest version
+                    size_present INTEGER,        -- 1 present, 0 predates size manifest, NULL unknown
                     encoding_version INTEGER,    -- encoding file version
                     archive_index_version INTEGER, -- CDN archive index footer version
                     blte_magic TEXT,             -- BLTE magic bytes (e.g. "424C5445")
@@ -383,6 +384,17 @@ class WagoClient:
         bf_additions: list[tuple[str, str]] = [
             ("vfs_version", "INTEGER"),
             ("vfs_manifests", "INTEGER"),
+            ("size_present", "INTEGER"),
+            # Structural markers (added 2026-09-08)
+            ("dl_flag_size", "INTEGER"),
+            ("dl_has_checksum", "INTEGER"),
+            ("dl_base_priority", "INTEGER"),
+            ("dl_hash_size", "INTEGER"),
+            ("dl_entries", "INTEGER"),
+            ("archives", "INTEGER"),
+            ("patch_archives", "INTEGER"),
+            ("patch_config_present", "INTEGER"),
+            ("patch_manifest_present", "INTEGER"),
         ]
         with self.conn:
             for name, coltype in bf_additions:
@@ -1092,6 +1104,7 @@ class WagoClient:
         install_version: int | None = None,
         download_version: int | None = None,
         size_version: int | None = None,
+        size_present: int | None = None,
         encoding_version: int | None = None,
         archive_index_version: int | None = None,
         blte_magic: str | None = None,
@@ -1101,6 +1114,15 @@ class WagoClient:
         shmem_version: int | None = None,
         vfs_version: int | None = None,
         vfs_manifests: int | None = None,
+        dl_flag_size: int | None = None,
+        dl_has_checksum: int | None = None,
+        dl_base_priority: int | None = None,
+        dl_hash_size: int | None = None,
+        dl_entries: int | None = None,
+        archives: int | None = None,
+        patch_archives: int | None = None,
+        patch_config_present: int | None = None,
+        patch_manifest_present: int | None = None,
         source: str = "cdn",
     ) -> bool:
         """Upsert a build's detected file-format versions.
@@ -1128,20 +1150,35 @@ class WagoClient:
                     product, build, build_config,
                     root_version, install_version, download_version,
                     size_version, encoding_version, archive_index_version,
+                    size_present,
                     blte_magic, vfs_version, vfs_manifests,
+                    dl_flag_size, dl_has_checksum, dl_base_priority,
+                    dl_hash_size, dl_entries,
+                    archives, patch_archives,
+                    patch_config_present, patch_manifest_present,
                     idx_version, local_header_version,
                     segment_header_bytes, shmem_version, source
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(product, build, build_config) DO UPDATE SET
                     root_version = excluded.root_version,
                     install_version = excluded.install_version,
                     download_version = excluded.download_version,
                     size_version = excluded.size_version,
+                    size_present = excluded.size_present,
                     encoding_version = excluded.encoding_version,
                     archive_index_version = excluded.archive_index_version,
                     blte_magic = excluded.blte_magic,
                     vfs_version = excluded.vfs_version,
                     vfs_manifests = excluded.vfs_manifests,
+                    dl_flag_size = excluded.dl_flag_size,
+                    dl_has_checksum = excluded.dl_has_checksum,
+                    dl_base_priority = excluded.dl_base_priority,
+                    dl_hash_size = excluded.dl_hash_size,
+                    dl_entries = excluded.dl_entries,
+                    archives = excluded.archives,
+                    patch_archives = excluded.patch_archives,
+                    patch_config_present = excluded.patch_config_present,
+                    patch_manifest_present = excluded.patch_manifest_present,
                     idx_version = excluded.idx_version,
                     local_header_version = excluded.local_header_version,
                     segment_header_bytes = excluded.segment_header_bytes,
@@ -1159,9 +1196,19 @@ class WagoClient:
                     size_version,
                     encoding_version,
                     archive_index_version,
+                    size_present,
                     blte_magic,
                     vfs_version,
                     vfs_manifests,
+                    dl_flag_size,
+                    dl_has_checksum,
+                    dl_base_priority,
+                    dl_hash_size,
+                    dl_entries,
+                    archives,
+                    patch_archives,
+                    patch_config_present,
+                    patch_manifest_present,
                     idx_version,
                     local_header_version,
                     segment_header_bytes,

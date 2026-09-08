@@ -19,7 +19,11 @@ from cascette_tools.core.cdn import CDNClient
 from cascette_tools.core.types import Product
 from cascette_tools.formats.archive import ArchiveIndexParser
 from cascette_tools.formats.blte import decompress_blte, is_blte
-from cascette_tools.formats.config import BuildConfigParser, CDNConfigParser
+from cascette_tools.formats.config import (
+    BuildConfigParser,
+    CDNConfigParser,
+    ConfigFileInfo,
+)
 from cascette_tools.formats.download import DownloadParser
 from cascette_tools.formats.encoding import EncodingParser
 from cascette_tools.formats.install import InstallParser
@@ -35,12 +39,28 @@ class BuildFormats:
     install_version: int | None = None
     download_version: int | None = None
     size_version: int | None = None
+    # Presence of the size manifest. Distinguishes an era build that
+    # predates the size manifest (False) from one not yet scanned (None).
+    size_present: bool | None = None
     encoding_version: int | None = None
     archive_index_version: int | None = None
     blte_magic: str | None = None
     vfs_version: int | None = None
     vfs_manifests: int | None = None
 
+    # Structural markers beyond the coarse version ints. The version
+    # bytes above (esp. download_version, a raw header byte) are not a
+    # monotonic canonical format id across the retail timeline, so we also
+    # record the per-format structural fields that actually vary.
+    dl_flag_size: int | None = None
+    dl_has_checksum: int | None = None
+    dl_base_priority: int | None = None
+    dl_hash_size: int | None = None
+    dl_entries: int | None = None
+    archives: int | None = None
+    patch_archives: int | None = None
+    patch_config_present: int | None = None
+    patch_manifest_present: int | None = None
     # Container-side (filled by a local install scan, not CDN)
     idx_version: int | None = None
     local_header_version: int | None = None
@@ -57,11 +77,21 @@ class BuildFormats:
             "install_version": self.install_version,
             "download_version": self.download_version,
             "size_version": self.size_version,
+            "size_present": self.size_present,
             "encoding_version": self.encoding_version,
             "archive_index_version": self.archive_index_version,
             "blte_magic": self.blte_magic,
             "vfs_version": self.vfs_version,
             "vfs_manifests": self.vfs_manifests,
+            "dl_flag_size": self.dl_flag_size,
+            "dl_has_checksum": self.dl_has_checksum,
+            "dl_base_priority": self.dl_base_priority,
+            "dl_hash_size": self.dl_hash_size,
+            "dl_entries": self.dl_entries,
+            "archives": self.archives,
+            "patch_archives": self.patch_archives,
+            "patch_config_present": self.patch_config_present,
+            "patch_manifest_present": self.patch_manifest_present,
         }
 
 
@@ -96,6 +126,14 @@ def detect_cdn_formats(
         cc_data = decompress_blte(cc_raw) if is_blte(cc_raw) else cc_raw
         cc = CDNConfigParser().parse(cc_data)
 
+        # Structural markers from build + CDN config: archive counts and
+        # whether the build declares a patch layer (patch_config / patch
+        # manifest). Distinguishes patch-able builds (e.g. 6.0.2.19033 has
+        # patch_config + 34 patch_archives) from pure-base ones.
+        fmts.archives = len(cc.archives)
+        fmts.patch_archives = len(cc.patch_archives)
+        fmts.patch_config_present = 1 if bc.patch_config else 0
+        fmts.patch_manifest_present = 1 if bc.patch else 0
         # Encoding file: version from the header
         enc_info = bc.get_encoding_info()
         if enc_info and enc_info.encoding_key:
@@ -117,6 +155,18 @@ def detect_cdn_formats(
             except Exception:  # noqa: BLE001
                 pass
 
+        # Manifest EKey: modern build configs list an inline encoding key;
+        # older builds (6.0/7.x-era and before) list only a content key, so
+        # resolve it through the encoding table -- same as the root file.
+        def _manifest_ekey(info: ConfigFileInfo | None) -> str | None:
+            if info is None:
+                return None
+            if info.encoding_key:
+                return info.encoding_key
+            if info.content_key:
+                return _resolve_ekey(cdn, enc_info, bc, info.content_key)
+            return None
+
         # Root manifest (TVFS): resolve CKey -> EKey via encoding, then parse
         root_ckey = bc.root
         if root_ckey:
@@ -136,9 +186,10 @@ def detect_cdn_formats(
 
         # Install manifest
         inst_info = bc.get_install_info()
-        if inst_info and inst_info.encoding_key:
+        inst_ekey = _manifest_ekey(inst_info)
+        if inst_ekey:
             try:
-                inst_raw = cdn.fetch_data(inst_info.encoding_key)
+                inst_raw = cdn.fetch_data(inst_ekey)
                 inst_data = decompress_blte(inst_raw) if is_blte(inst_raw) else inst_raw
                 inst = InstallParser().parse(inst_data)
                 fmts.install_version = inst.version
@@ -147,20 +198,30 @@ def detect_cdn_formats(
 
         # Download manifest
         dl_info = bc.get_download_info()
-        if dl_info and dl_info.encoding_key:
+        dl_ekey = _manifest_ekey(dl_info)
+        if dl_ekey:
             try:
-                dl_raw = cdn.fetch_data(dl_info.encoding_key)
+                dl_raw = cdn.fetch_data(dl_ekey)
                 dl_data = decompress_blte(dl_raw) if is_blte(dl_raw) else dl_raw
                 dl = DownloadParser().parse(dl_data)
                 fmts.download_version = dl.header.version
+                fmts.dl_flag_size = dl.header.flag_size
+                fmts.dl_has_checksum = 1 if dl.header.has_checksum else 0
+                fmts.dl_base_priority = dl.header.base_priority
+                fmts.dl_hash_size = dl.header.ekey_size
+                fmts.dl_entries = dl.header.entry_count
             except Exception as e:  # noqa: BLE001
                 fmts.warnings.append(f"download: {e}")
 
         # Size manifest: version from the 15-byte DS header (byte 2).
         size_info = bc.get_size_info()
-        if size_info and size_info.encoding_key:
+        size_ekey = _manifest_ekey(size_info)
+        # Presence is decided by whether the build declares a size manifest;
+        # False means the build predates the size manifest (pre-8.3).
+        fmts.size_present = size_ekey is not None
+        if size_ekey:
             try:
-                sz_raw = cdn.fetch_data(size_info.encoding_key)
+                sz_raw = cdn.fetch_data(size_ekey)
                 sz_data = decompress_blte(sz_raw) if is_blte(sz_raw) else sz_raw
                 # version is header byte 2 after the "DS" magic
                 if len(sz_data) >= 3:
@@ -224,6 +285,81 @@ def _resolve_ekey(
     enc_file = parser.parse(enc_data)
     ekeys = parser.find_content_key(enc_data, enc_file, bytes.fromhex(ckey))
     return ekeys[0].hex() if ekeys else None
+
+
+def loose_files_for_build(
+    build_config_hash: str,
+    cdn_config_hash: str,
+    *,
+    product: Product = Product.WOW_CLASSIC,
+    region: str = "us",
+    tag_filter: set[str] | None = None,
+) -> list[str]:
+    """Enumerate a build's loose content files (hex EKeys).
+
+    Loose files are standalone CDN files at ``data/<aa>/<bb>/<ekey>`` that are
+    packed in no data archive. On 8.3+ CDN configs they are listed in the
+    ``file-index``; older builds (6.0-7.1) have no file-index, so they are
+    derived as the download-manifest content EKeys absent from every data-
+    archive index (mirroring build_file_tree's fallback). Manifests are not
+    part of the download manifest, so they are naturally excluded.
+
+    Args:
+        build_config_hash: Build config hash from the versions endpoint.
+        cdn_config_hash: CDN config hash from the versions endpoint.
+        product: Product enum for the CDN path.
+        region: CDN region.
+        tag_filter: Optional set of download tags; None lists every
+            download-manifest entry.
+
+    Returns:
+        Sorted list of loose-file EKeys (hex, lowercase).
+    """
+    cdn = CDNClient(product, region=region)
+    idx_parser = ArchiveIndexParser()
+    try:
+        bc_data = cdn.fetch_config(build_config_hash, config_type="build")
+        bc = BuildConfigParser().parse(
+            decompress_blte(bc_data) if is_blte(bc_data) else bc_data
+        )
+        cc_data = cdn.fetch_config(cdn_config_hash, config_type="cdn")
+        cc = CDNConfigParser().parse(
+            decompress_blte(cc_data) if is_blte(cc_data) else cc_data
+        )
+
+        enc_info = bc.get_encoding_info()
+        dl_info = bc.get_download_info()
+        if not dl_info or not dl_info.content_key:
+            return []
+        dl_ekey = _resolve_ekey(cdn, enc_info, bc, dl_info.content_key)
+        if not dl_ekey:
+            return []
+
+        dl_raw = cdn.fetch_data(dl_ekey)
+        dl_data = decompress_blte(dl_raw) if is_blte(dl_raw) else dl_raw
+        dl = DownloadParser().parse(dl_data)
+
+        download_ekeys: list[str] = []
+        for e in dl.entries:
+            tags = set(getattr(e, "tags", None) or [])
+            if tag_filter is None or tag_filter.issubset(tags):
+                download_ekeys.append(bytes(e.ekey).hex())
+
+        # Every EKey present in any data archive index.
+        archive_ekeys: set[str] = set()
+        for archive_hash in cc.archives:
+            try:
+                idx_raw = cdn.fetch_data(archive_hash, is_index=True)
+                idx = idx_parser.parse(idx_raw)
+                for chunk in idx.chunks:
+                    for entry in chunk.entries:
+                        archive_ekeys.add(bytes(entry.ekey).hex())
+            except Exception:
+                continue
+
+        return sorted(k for k in download_ekeys if k not in archive_ekeys)
+    finally:
+        cdn.close()
 
 
 def detect_container_formats(install_path: str) -> BuildFormats:
