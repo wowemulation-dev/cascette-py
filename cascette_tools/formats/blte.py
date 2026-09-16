@@ -47,14 +47,16 @@ def _compress_lz4_bnl(data: bytes) -> bytes:
     offset = 0
     while offset < len(data):
         n = min(LZ4_DEFAULT_BLOCK_SIZE, len(data) - offset)
-        block = lz4.block.compress(data[offset : offset + n], store_size=False, dict=dict_tail)
+        block = lz4.block.compress(
+            data[offset : offset + n], store_size=False, dict=dict_tail
+        )
         blocks.extend(block)
         # Maintain the output tail as the dictionary window for the next block.
         dict_tail = (dict_tail + data[offset : offset + n])[-LZ4_DICT_WINDOW:]
         offset += n
 
     # Empty input produces the header alone (both totals zero).
-    exponent = (LZ4_DEFAULT_BLOCK_SIZE.bit_length() - 1)  # 2^14 = 16 KiB
+    exponent = LZ4_DEFAULT_BLOCK_SIZE.bit_length() - 1  # 2^14 = 16 KiB
     return (
         b"\x01"
         + len(blocks).to_bytes(4, "big")
@@ -158,7 +160,9 @@ def _decompress_lz4_bnl(data: bytes) -> bytes:
             raise ValueError(f"LZ4 decompression failed: {e}") from e
 
         if len(decoded) != cap:
-            raise ValueError(f"block decompressed to {len(decoded)} bytes, expected {cap}")
+            raise ValueError(
+                f"block decompressed to {len(decoded)} bytes, expected {cap}"
+            )
 
         output.extend(decoded)
         src_pos += ip
@@ -167,6 +171,7 @@ def _decompress_lz4_bnl(data: bytes) -> bytes:
         raise ValueError("trailing bytes after the final block")
 
     return bytes(output)
+
 
 try:
     from Crypto.Cipher import ARC4, Salsa20  # type: ignore[import-untyped]
@@ -287,6 +292,27 @@ class BLTEParser(FormatParser[BLTEFile]):
         chunks = self._parse_chunks(stream, header)
 
         return BLTEFile(header=header, chunks=chunks)
+
+    def decode(self, data: bytes | BinaryIO) -> bytes:
+        """Parse a BLTE file and return the fully decoded payload.
+
+        Convenience over parse() + decompress(). Chunk ``data`` on the
+        parsed model is the raw per-mode payload (still zlib- or LZ4-
+        compressed for Z/L chunks); this method is the safe way to get
+        the original content bytes.
+
+        Args:
+            data: BLTE-encoded binary data or stream
+
+        Returns:
+            Fully decoded payload (all chunks decompressed, encrypted
+            chunks decrypted via the key store)
+
+        Raises:
+            ValueError: If parsing or decompression fails, or an encrypted
+                chunk has no matching TACT key
+        """
+        return self.decompress(self.parse(data))
 
     def _parse_header(self, stream: BinaryIO) -> BLTEHeader:
         """Parse BLTE header."""
@@ -762,7 +788,7 @@ class BLTEBuilder:
         chunk = BLTEChunk(
             compressed_size=len(compressed_data),
             decompressed_size=len(data),
-            checksum=hashlib.md5(compressed_data).digest(),
+            checksum=hashlib.new("md5", compressed_data).digest(),  # BLTE spec checksum
             compression_mode=compression,
             data=compressed_data,
         )
@@ -805,7 +831,9 @@ class BLTEBuilder:
             chunk = BLTEChunk(
                 compressed_size=len(compressed_data) + 1,
                 decompressed_size=len(data),
-                checksum=hashlib.md5(compression.encode() + compressed_data).digest(),
+                checksum=hashlib.new(
+                    "md5", compression.encode() + compressed_data
+                ).digest(),  # BLTE spec checksum
                 compression_mode=compression,
                 data=compressed_data,
             )
@@ -855,8 +883,10 @@ class BLTEBuilder:
             chunk = BLTEChunk(
                 compressed_size=len(compressed_data) + 1,
                 decompressed_size=len(data),
-                checksum=hashlib.md5(compression.encode() + compressed_data).digest(),
-                decompressed_checksum=hashlib.md5(data).digest(),
+                checksum=hashlib.new(
+                    "md5", compression.encode() + compressed_data
+                ).digest(),  # BLTE spec checksum
+                decompressed_checksum=hashlib.new("md5", data).digest(),
                 compression_mode=compression,
                 data=compressed_data,
             )

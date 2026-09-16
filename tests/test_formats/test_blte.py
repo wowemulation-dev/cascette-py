@@ -61,6 +61,27 @@ class TestBLTEParser:
         decompressed = parser.decompress(blte_file)
         assert decompressed == test_data
 
+    def test_decode_single_chunk_n(self):
+        """Test decode() returns the original payload for an N chunk."""
+        test_data = b"Hello, decode shortcut!"
+        blte_data = b"BLTE" + struct.pack(">I", 0) + b"N" + test_data
+        assert BLTEParser().decode(blte_data) == test_data
+
+    def test_decode_single_chunk_z(self):
+        """Test decode() decompresses a Z chunk (raw chunk.data is still zlib)."""
+        original_data = b"decode() must undo the zlib framing" * 4
+        blte_data = b"BLTE" + struct.pack(">I", 0) + b"Z" + zlib.compress(original_data)
+        parser = BLTEParser()
+        # document the footgun: chunk.data is the raw compressed payload
+        assert parser.parse(blte_data).chunks[0].data == zlib.compress(original_data)
+        assert parser.decode(blte_data) == original_data
+
+    def test_decode_from_stream(self):
+        """Test decode() accepts a binary stream."""
+        test_data = b"streaming decode"
+        blte_data = BytesIO(b"BLTE" + struct.pack(">I", 0) + b"N" + test_data)
+        assert BLTEParser().decode(blte_data) == test_data
+
     def test_single_chunk_zlib_compression(self):
         """Test parsing single chunk with zlib compression."""
         # Create test data
@@ -615,8 +636,8 @@ class TestBLTEParserErrorPaths:
             payload = b"N" + raw
             blte_data.write(struct.pack(">I", len(payload)))
             blte_data.write(struct.pack(">I", len(raw)))
-            blte_data.write(hashlib.md5(payload).digest())  # compressed checksum
-            blte_data.write(hashlib.md5(raw).digest())  # decompressed checksum
+            blte_data.write(hashlib.new("md5", payload).digest())  # compressed checksum
+            blte_data.write(hashlib.new("md5", raw).digest())  # decompressed checksum
 
         blte_data.write(b"N" + data1)
         blte_data.write(b"N" + data2)
@@ -929,7 +950,9 @@ class TestBLTEParserUncoveredPaths:
         """Multi-block payload: blocks reference the preceding 64 KiB of output."""
         # 5 x 16 KiB + tail; the compressor's dict-tail makes later blocks
         # reference earlier output, exercising the decoder's dict continuity.
-        data = bytes(((i * 31 + i // 64) & 0xFF) for i in range(5 * LZ4_DEFAULT_BLOCK_SIZE + 100))
+        data = bytes(
+            ((i * 31 + i // 64) & 0xFF) for i in range(5 * LZ4_DEFAULT_BLOCK_SIZE + 100)
+        )
         payload = _compress_lz4_bnl(data)
         assert len(payload) < len(data), "should actually compress"
         assert _decompress_lz4_bnl(payload) == data
@@ -964,6 +987,7 @@ class TestBLTEParserUncoveredPaths:
         payload = payload[:1] + wrong.to_bytes(4, "big") + payload[5:]
         with pytest.raises(ValueError, match="compressed total"):
             _decompress_lz4_bnl(payload)
+
     def test_unsupported_decompression_mode_raises(self):
         """_decompress_block_data with ENCRYPTED mode raises ValueError (line 438-439)."""
         # Calling _decompress_block_data with ENCRYPTED mode directly raises
@@ -1321,7 +1345,8 @@ class TestBLTEParserUncoveredPaths:
         parser = BLTEParser()
         blte_file = parser.parse(blte_data)
         with pytest.raises(
-            ValueError, match="(unsupported format byte|LZ4 decompression failed|Failed to decompress)"
+            ValueError,
+            match="(unsupported format byte|LZ4 decompression failed|Failed to decompress)",
         ):
             parser.decompress(blte_file)
 
