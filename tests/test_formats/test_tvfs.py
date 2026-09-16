@@ -1098,7 +1098,9 @@ class TestTVFSV3Parser:
         header += path_off.to_bytes(4, "big") + len(path_data).to_bytes(4, "big")
         header += vfs_off.to_bytes(4, "big") + len(vfs_data).to_bytes(4, "big")
         header += cft_off.to_bytes(4, "big") + cft_sz.to_bytes(4, "big")
-        header += (0).to_bytes(2, "big") + (0).to_bytes(4, "big") + (0).to_bytes(4, "big")
+        header += (
+            (0).to_bytes(2, "big") + (0).to_bytes(4, "big") + (0).to_bytes(4, "big")
+        )
         data = bytes(header) + path_data + cft_data + vfs_data
         tf = TVFSV3Parser().parse(data)
         p2e = tf.path_to_ekey()

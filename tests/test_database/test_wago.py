@@ -811,6 +811,8 @@ class TestBuildFormats:
             root_version=1,
             install_version=1,
             download_version=3,
+            size_version=None,
+            size_present=0,
             encoding_version=1,
             idx_version=7,
             shmem_version=4,
@@ -821,6 +823,9 @@ class TestBuildFormats:
         assert len(rows) == 1
         assert rows[0]["root_version"] == 1
         assert rows[0]["idx_version"] == 7
+        # size_present distinguishes era-absent (0) from version (None) state
+        assert rows[0]["size_present"] == 0
+        assert rows[0]["size_version"] is None
         assert rows[0]["shmem_version"] == 4
         assert rows[0]["source"] == "container"
 

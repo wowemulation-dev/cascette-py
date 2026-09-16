@@ -546,6 +546,7 @@ class TVFSV3File(BaseModel):
         if not span_offsets:
             return {}
         import math
+
         stride = 0
         for off in span_offsets:
             stride = math.gcd(stride, off)
@@ -566,10 +567,10 @@ class TVFSV3File(BaseModel):
             if len(ekey) == self.header.ekey_size and any(ekey):
                 result[pf.path] = ekey
         return result
+
     def cft_ekey_set(self) -> set[bytes]:
         """All distinct ekeys referenced by the container file table."""
         return {e.ekey for e in self.container_entries}
-
 
     def __str__(self) -> str:
         """String representation."""
