@@ -483,6 +483,85 @@ def parse_tag_query(query: str) -> list[tuple[str, bool]]:
     return result
 
 
+def apply_client_tag_queries(
+    tags: list[SizeTag],
+    queries: list[list[tuple[str, bool]]],
+    file_count: int,
+) -> bytes:
+    """Apply .build.info tag queries with the client's selection rule.
+
+    Semantics (verified against the 1.13.2.31650 client-built CASC
+    store): a file is selected by one query when ALL required tags match
+    AND at least one optional tag matches (when the query has optional
+    tags). A file is selected overall when ANY query selects it (union of
+    target and base queries).
+
+    Args:
+        tags: Tag list with per-file bitmasks
+        queries: Parsed queries from build_info.parse_tag_queries(); each
+            query is a list of (tag_name, is_optional)
+        file_count: Total number of files in the manifest
+
+    Returns:
+        Bitmap of selected files (one bit per file)
+    """
+    bitmap_size = (file_count + 7) // 8
+    result = bytearray(bitmap_size)
+    tag_map: dict[str, SizeTag] = {tag.name: tag for tag in tags}
+
+    for query in queries:
+        required_mask: bytearray | None = None
+        optional_mask: bytearray | None = None
+        unknown_required = False
+
+        for name, is_optional in query:
+            tag = tag_map.get(name)
+            if tag is None:
+                if not is_optional:
+                    logger.warning(
+                        "Unknown required tag '%s' in query; query selects nothing",
+                        name,
+                    )
+                    unknown_required = True
+                continue
+            if is_optional:
+                if optional_mask is None:
+                    optional_mask = bytearray(tag.bit_mask[:bitmap_size])
+                else:
+                    for i in range(min(len(tag.bit_mask), bitmap_size)):
+                        optional_mask[i] |= tag.bit_mask[i]
+            else:
+                if required_mask is None:
+                    required_mask = bytearray([0xFF] * bitmap_size)
+                for i in range(min(len(tag.bit_mask), bitmap_size)):
+                    required_mask[i] &= tag.bit_mask[i]
+
+        if unknown_required:
+            continue
+
+        query_mask: bytearray | None = None
+        if required_mask is not None:
+            query_mask = required_mask
+        if optional_mask is not None:
+            if query_mask is None:
+                query_mask = optional_mask
+            else:
+                for i in range(bitmap_size):
+                    query_mask[i] &= optional_mask[i]
+        if query_mask is None:
+            continue
+
+        for i in range(bitmap_size):
+            result[i] |= query_mask[i]
+
+    logger.debug(
+        "Applied client tag queries (%d queries), bitmap size: %d bytes",
+        len(queries),
+        len(result),
+    )
+    return bytes(result)
+
+
 def apply_tag_query(tags: list[SizeTag], query: str, file_count: int) -> bytes:
     """Apply tag query and generate selection bitmap matching Agent.exe behavior.
 

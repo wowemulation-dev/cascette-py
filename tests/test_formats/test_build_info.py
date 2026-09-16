@@ -13,6 +13,7 @@ from cascette_tools.formats.build_info import (
     build_tags_string,
     create_build_info,
     parse_header,
+    parse_tag_queries,
     parse_tags,
     update_last_activated,
 )
@@ -525,3 +526,35 @@ class TestLocaleConfig:
         """Test display with no flags."""
         config = LocaleConfig(code="koKR", has_speech=False, has_text=False)
         assert config.display() == "koKR"
+
+
+class TestParseTagQueries:
+    """Test structured parsing of the Tags column (required vs optional)."""
+
+    def test_parse_31650_tags(self):
+        """The 31650 Tags column splits into target and base queries."""
+        tags_str = "Windows x86_64 US? enUS speech?:Windows x86_64 US? enUS text?"
+        queries = parse_tag_queries(tags_str)
+
+        assert len(queries) == 2
+        assert queries[0] == [
+            ("Windows", False),
+            ("x86_64", False),
+            ("US", True),
+            ("enUS", False),
+            ("speech", True),
+        ]
+        assert queries[1] == [
+            ("Windows", False),
+            ("x86_64", False),
+            ("US", True),
+            ("enUS", False),
+            ("text", True),
+        ]
+
+    def test_parse_empty(self):
+        assert parse_tag_queries("") == []
+
+    def test_parse_no_optional(self):
+        queries = parse_tag_queries("Windows x86_64 enUS")
+        assert queries == [[("Windows", False), ("x86_64", False), ("enUS", False)]]

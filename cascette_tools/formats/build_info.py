@@ -142,11 +142,14 @@ def parse_header(header_line: str) -> list[FieldDefinition]:
             name, type_str, size = match.groups()
             try:
                 field_type = FieldType(type_str)
+                size = int(size)
+                fields.append(
+                    FieldDefinition(name=name, field_type=field_type, size=size)
+                )
             except ValueError:
-                field_type = FieldType.STRING
-            fields.append(
-                FieldDefinition(name=name, field_type=field_type, size=int(size))
-            )
+                fields.append(
+                    FieldDefinition(name=name, field_type=FieldType.STRING, size=0)
+                )
         else:
             # Handle fields without proper format
             fields.append(
@@ -209,6 +212,38 @@ def parse_tags(
 
     locale_configs = [locale_map[code] for code in locale_order]
     return platform, architecture, locale_configs, region
+
+
+def parse_tag_queries(tags_str: str) -> list[list[tuple[str, bool]]]:
+    """Parse the .build.info Tags column into structured tag queries.
+
+    Format (verified against the 1.13.2.31650 client-built CASC store):
+    "Windows x86_64 US? enUS speech?:Windows x86_64 US? enUS text?"
+
+    - ``:`` separates the target query from the base query.
+    - a space separates tags within a query.
+    - a trailing ``?`` marks an optional tag; the client downloads a file
+      when ALL required tags match AND at least one optional tag matches
+      (when optional tags exist), evaluated per query and unioned across
+      the target and base queries.
+
+    Args:
+        tags_str: Raw Tags column value
+
+    Returns:
+        List of queries; each query is a list of (tag_name, is_optional)
+    """
+    queries: list[list[tuple[str, bool]]] = []
+    for group in tags_str.split(":"):
+        query: list[tuple[str, bool]] = []
+        for token in group.split():
+            optional = token.endswith("?")
+            name = token.rstrip("?")
+            if name:
+                query.append((name, optional))
+        if query:
+            queries.append(query)
+    return queries
 
 
 def build_tags_string(

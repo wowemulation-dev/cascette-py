@@ -9,7 +9,6 @@ from cascette_tools.commands.install import (
 )
 from cascette_tools.core.types import Product
 from cascette_tools.formats.download import DownloadEntry, DownloadTag
-from cascette_tools.formats.size import SizeTag
 
 
 class TestFmtSize:
@@ -139,25 +138,6 @@ class TestFilterEntriesByTags:
             ),
         ]
 
-    @pytest.fixture
-    def sample_size_tags(self) -> list[SizeTag]:
-        return [
-            SizeTag(
-                name="Windows",
-                tag_id=1,
-                tag_type=1,
-                file_indices=[0],
-                bit_mask=b"\x80",
-            ),
-            SizeTag(
-                name="enUS",
-                tag_id=2,
-                tag_type=2,
-                file_indices=[0, 1],
-                bit_mask=b"\xc0",
-            ),
-        ]
-
     def test_no_filters_returns_all(
         self, sample_entries: list[DownloadEntry], sample_tags: list[DownloadTag]
     ) -> None:
@@ -173,34 +153,6 @@ class TestFilterEntriesByTags:
     ) -> None:
         result = filter_entries_by_tags(sample_entries, [], platform="Windows")
         assert result == sample_entries
-
-    def test_filter_with_size_tags(
-        self,
-        sample_entries: list[DownloadEntry],
-        sample_size_tags: list[SizeTag],
-    ) -> None:
-        result = filter_entries_by_tags(
-            sample_entries,
-            [],
-            platform="Windows",
-            size_tags=sample_size_tags,
-        )
-        assert len(result) == 1
-        assert result[0].ekey == b"\x01" * 16
-
-    def test_filter_multiple_criteria(
-        self,
-        sample_entries: list[DownloadEntry],
-        sample_size_tags: list[SizeTag],
-    ) -> None:
-        result = filter_entries_by_tags(
-            sample_entries,
-            [],
-            platform="Windows",
-            locale="enUS",
-            size_tags=sample_size_tags,
-        )
-        assert len(result) >= 1
 
     def test_platform_filter_with_download_tags(
         self,

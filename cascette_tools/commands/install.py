@@ -62,6 +62,7 @@ from cascette_tools.formats.build_info import (
     BuildInfoParser,
     LocalBuildInfo,
     create_build_info,
+    parse_tag_queries,
     update_last_activated,
 )
 from cascette_tools.formats.config import (
@@ -78,6 +79,7 @@ from cascette_tools.formats.size import (
     SizeFile,
     SizeParser,
     SizeTag,
+    apply_client_tag_queries,
     apply_tag_query,
     is_file_selected,
 )
@@ -1074,63 +1076,64 @@ def filter_entries_by_tags(
     platform: str | None = None,
     arch: str | None = None,
     locale: str | None = None,
-    size_tags: list[SizeTag] | None = None,
+    tags_string: str | None = None,
 ) -> list[DownloadEntry]:
     """Filter download entries by platform, architecture, and locale tags.
 
-    Uses bitmap-based tag filtering matching Agent.exe behavior:
-    - Build tag query from platform, arch, locale parameters
-    - Apply tag query using bitmap operations (one bit per file)
-    - Supports subtractive tags with '!' prefix
+    Two evaluation modes:
 
-    When size_tags are provided (from the size manifest), they are used
-    directly as the canonical tag source. Otherwise, download manifest tags
-    are converted to SizeTag format.
+    - ``tags_string`` given: apply the .build.info Tags column verbatim with
+      the client's selection rule (required tags AND, optional ``?`` tags
+      any-match, union of target and base queries). This matches the
+      client-built store bit-for-bit at the selection level.
+    - otherwise: build a query from platform/arch/locale and apply the
+      Agent.exe group semantics (OR within tag type, AND between types).
+
+    Tag masks are per-manifest: they index the entries of the manifest
+    they were parsed from. The size manifest's tags are NEVER used here —
+    it exists only so the Battle.net agent can estimate download sizes,
+    and its masks index a different entry order than the download
+    manifest (verified on 1.13.2.31650: the enUS masks overlap in only
+    82,839 of 131,907 indices).
 
     Args:
         entries: List of DownloadEntry objects
-        tags: List of DownloadTag objects (with bitmasks)
+        tags: List of DownloadTag objects (with bitmasks) from the download
+            manifest
         platform: Platform filter (e.g., "Windows", "OSX")
         arch: Architecture filter (e.g., "x86_64", "arm64")
         locale: Locale filter (e.g., "enUS", "deDE")
-        size_tags: Optional list of SizeTag objects from size manifest
+        tags_string: Optional raw .build.info Tags column value
 
     Returns:
         Filtered list of entries
     """
-    # Build tag query from parameters
-    query_parts: list[str] = []
-    if platform:
-        query_parts.append(platform)
-    if arch:
-        query_parts.append(arch)
-    if locale:
-        query_parts.append(locale)
-
-    query = ",".join(query_parts) if query_parts else ""
-
-    if not query:
+    if not tags_string and not (platform or arch or locale):
         # No filters, return all entries
         return entries
 
-    # Use size manifest tags directly if provided, otherwise convert from
-    # download manifest tags
-    if size_tags is not None:
-        effective_tags = size_tags
-    else:
-        effective_tags = [
-            SizeTag(
-                name=tag.name,
-                tag_id=tag.tag_type,
-                tag_type=tag.tag_type,
-                file_indices=[],
-                bit_mask=tag.file_mask,
-            )
-            for tag in tags
-        ]
+    effective_tags = [
+        SizeTag(
+            name=tag.name,
+            tag_id=tag.tag_type,
+            tag_type=tag.tag_type,
+            file_indices=[],
+            bit_mask=tag.file_mask,
+        )
+        for tag in tags
+    ]
 
-    # Apply tag query to get selection bitmap
-    bitmap = apply_tag_query(effective_tags, query, len(entries))
+    query_desc = (
+        tags_string
+        if tags_string
+        else ",".join(part for part in (platform, arch, locale) if part)
+    )
+    if tags_string:
+        # Client rule: required-AND + optional-ANY, unioned over queries.
+        queries = parse_tag_queries(tags_string)
+        bitmap = apply_client_tag_queries(effective_tags, queries, len(entries))
+    else:
+        bitmap = apply_tag_query(effective_tags, query_desc, len(entries))
 
     # Filter entries based on bitmap
     filtered: list[DownloadEntry] = []
@@ -1139,7 +1142,10 @@ def filter_entries_by_tags(
             filtered.append(entry)
 
     logger.debug(
-        "Filtered %d entries to %d using query '%s'", len(entries), len(filtered), query
+        "Filtered %d entries to %d using query '%s'",
+        len(entries),
+        len(filtered),
+        query_desc,
     )
     return filtered
 
@@ -2614,26 +2620,17 @@ def install_to_casc(
         )
 
         # Filter by tags (platform, arch, locale)
-        # Use size manifest tags if available (canonical tag source),
-        # fall back to download manifest tags
-        if size_file and size_file.tags:
-            console.print("  Using size manifest tags for filtering")
-            download_entries = filter_entries_by_tags(
-                download_entries,
-                download_manifest.tags,
-                platform=platform,
-                arch=arch,
-                locale=locale,
-                size_tags=size_file.tags,
-            )
-        else:
-            download_entries = filter_entries_by_tags(
-                download_entries,
-                download_manifest.tags,
-                platform=platform,
-                arch=arch,
-                locale=locale,
-            )
+        # The size manifest is only for download-size estimation (agent
+        # behavior); tag filtering always uses the download manifest's own
+        # tags.
+        download_entries = filter_entries_by_tags(
+            download_entries,
+            download_manifest.tags,
+            platform=platform,
+            arch=arch,
+            locale=locale,
+            tags_string=build_info.tags if build_info else None,
+        )
         console.print(f"  After tag filtering: {len(download_entries):,} entries")
 
         # Calculate total size

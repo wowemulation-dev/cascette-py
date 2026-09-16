@@ -10,6 +10,7 @@ from cascette_tools.formats.size import (
     SizeEntry,
     SizeParser,
     SizeTag,
+    apply_client_tag_queries,
     apply_tag_query,
     is_file_selected,
     is_size,
@@ -662,3 +663,127 @@ class TestTagEntries:
         assert tag.has_file(5) is True  # Bit 2
         assert tag.has_file(6) is True  # Bit 1
         assert tag.has_file(7) is True  # Bit 0 (LSB)
+
+
+class TestApplyClientTagQueries:
+    """Test the .build.info tag-query rule (required-AND + optional-ANY)."""
+
+    @staticmethod
+    def _tags() -> list[SizeTag]:
+        # 5 files. Bit i set = file i carries the tag (MSB-first byte order).
+        # file0: Windows+x86_64+enUS+US+speech
+        # file1: Windows+x86_64+enUS+US+text
+        # file2: Windows+x86_64+enUS (no US, no speech/text)
+        # file3: Windows+x86_64+deDE+speech
+        # file4: OSX+x86_64+enUS
+        def mask(bits: list[int]) -> bytes:
+            b = bytearray(1)
+            for i in bits:
+                b[0] |= 0x80 >> i
+            return bytes(b)
+
+        def mk(name: str, bits: list[int], tag_type: int = 0) -> SizeTag:
+            return SizeTag(
+                name=name,
+                tag_id=tag_type,
+                tag_type=tag_type,
+                file_indices=[],
+                bit_mask=mask(bits),
+            )
+
+        return [
+            mk("Windows", [0, 1, 2, 3]),
+            mk("OSX", [4]),
+            mk("x86_64", [0, 1, 2, 3, 4]),
+            mk("enUS", [0, 1, 2, 4], tag_type=3),
+            mk("deDE", [3], tag_type=3),
+            mk("US", [0, 1], tag_type=4),
+            mk("speech", [0, 3], tag_type=5),
+            mk("text", [1], tag_type=5),
+        ]
+
+    def test_target_query_matches_client_store(self):
+        """31650 target query: req{Win,x64,enUS} + any{US,speech}."""
+        queries = [
+            [
+                ("Windows", False),
+                ("x86_64", False),
+                ("enUS", False),
+                ("US", True),
+                ("speech", True),
+            ],
+        ]
+        bitmap = apply_client_tag_queries(self._tags(), queries, 5)
+        # files 0,1 match; 2 lacks any optional; 3 fails enUS; 4 fails Windows
+        assert [is_file_selected(bitmap, i) for i in range(5)] == [
+            True,
+            True,
+            False,
+            False,
+            False,
+        ]
+
+    def test_union_of_target_and_base(self):
+        """Union of target (speech) and base (text) queries selects both."""
+        queries = [
+            [
+                ("Windows", False),
+                ("x86_64", False),
+                ("enUS", False),
+                ("US", True),
+                ("speech", True),
+            ],
+            [
+                ("Windows", False),
+                ("x86_64", False),
+                ("enUS", False),
+                ("US", True),
+                ("text", True),
+            ],
+        ]
+        bitmap = apply_client_tag_queries(self._tags(), queries, 5)
+        assert [is_file_selected(bitmap, i) for i in range(5)] == [
+            True,
+            True,
+            False,
+            False,
+            False,
+        ]
+
+    def test_no_optional_tags(self):
+        """A query without optional tags requires all tags."""
+        queries = [[("Windows", False), ("x86_64", False)]]
+        bitmap = apply_client_tag_queries(self._tags(), queries, 5)
+        assert [is_file_selected(bitmap, i) for i in range(5)] == [
+            True,
+            True,
+            True,
+            True,
+            False,
+        ]
+
+    def test_unknown_required_tag_selects_nothing(self):
+        """Unknown required tag -> query selects nothing (not everything)."""
+        queries = [[("Windows", False), ("nonexistent", False)]]
+        bitmap = apply_client_tag_queries(self._tags(), queries, 5)
+        assert bitmap == bytes(1)
+
+    def test_unknown_optional_tag_ignored(self):
+        """Unknown optional tag is skipped, remaining optionals still work."""
+        queries = [
+            [
+                ("Windows", False),
+                ("x86_64", False),
+                ("enUS", False),
+                ("nonexistent", True),
+                ("speech", True),
+            ],
+        ]
+        bitmap = apply_client_tag_queries(self._tags(), queries, 5)
+        assert [is_file_selected(bitmap, i) for i in range(5)] == [
+            True,
+            False,
+            False,
+            False,
+            False,
+        ]
