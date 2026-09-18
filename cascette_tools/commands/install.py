@@ -1824,74 +1824,75 @@ async def _fetch_root_content(
         f"\n[cyan]Step 7.4:[/cyan] Resolving {len(root_entries):,} root entries..."
     )
 
-    # Resolve each entry to a candidate ekey (9-byte prefix for store lookup)
-    target_ekey_prefixes: set[str] = set()
+    # Resolve each entry to candidate ekeys. Track BOTH the 9-byte prefix
+    # (KMT store lookup key) and the full 16-byte ekey: archive indices and
+    # loose CDN URLs key on the full key — fetching by prefix 404s
+    # (verified: 1.15.1.53181 root entries fetched by prefix all failed).
+    prefix_to_ekey: dict[str, bytes] = {}
     if root_entries and root_entries[0][1]:
         # TVFS root: CFT ekeys directly
-        target_ekey_prefixes = {e[0].hex()[:18] for e in root_entries}
+        for e, _is_ekey in root_entries:
+            prefix_to_ekey[e.hex()[:18]] = e
     else:
         # MFST/TSFM root: ckey -> encoding table -> ekey
         for ckey, _is_ekey in root_entries:
             ekeys = encoding_parser.find_content_key(encoding_data, encoding_file, ckey)
             if ekeys:
                 for ek in ekeys:
-                    target_ekey_prefixes.add(ek.hex()[:18])
+                    prefix_to_ekey.setdefault(ek.hex()[:18], ek)
 
-    console.print(f"  Resolved {len(target_ekey_prefixes):,} candidate ekeys")
+    console.print(f"  Resolved {len(prefix_to_ekey):,} candidate ekeys")
 
     # Tag filter: keep only entries whose ekey prefix is in the selection
     if selected_ekey_prefixes:
-        target_ekey_prefixes &= selected_ekey_prefixes
+        prefix_to_ekey = {
+            p: ek for p, ek in prefix_to_ekey.items() if p in selected_ekey_prefixes
+        }
 
     # Determine which are already in the store (KMT 9-byte prefixes)
     store_prefixes: set[str] = set()
     for bucket in storage.bucket_entries.values():
         for entry in bucket:
             store_prefixes.add(entry.key.hex())
-    missing_prefixes = sorted(
-        p for p in target_ekey_prefixes if p not in store_prefixes
-    )
+    missing_prefixes = sorted(p for p in prefix_to_ekey if p not in store_prefixes)
     console.print(
-        f"  After tag filter: {len(target_ekey_prefixes):,}; "
+        f"  After tag filter: {len(prefix_to_ekey):,}; "
         f"missing from store: {len(missing_prefixes):,}"
     )
 
     if not missing_prefixes:
         return 0
 
-    # Fetch missing files by full ekey: resolve each 9-byte prefix to the
-    # full 16-byte key via the CDN index (matches on the full key), then
-    # range-fetch from the archive with a loose fallback.
     from cascette_tools.core.download_queue import DownloadQueue, DownloadResult
 
     queue = DownloadQueue(max_concurrency=12, max_per_host=3, max_retries=3)
     for prefix in missing_prefixes:
-        prefix_bytes = bytes.fromhex(prefix)
+        full_ekey = prefix_to_ekey[prefix]
 
-        async def make_factory(p: bytes = prefix_bytes) -> DownloadResult:
+        async def make_factory(ek: bytes = full_ekey) -> DownloadResult:
             # Try archive fetch first (range request by full key).
             data = await fetcher.fetch_file_via_cdn_async(
-                cdn_client, p, decompress=False, verify=False
+                cdn_client, ek, decompress=False, verify=False
             )
             source = ""
-            loc = fetcher.index_map.find(p)
+            loc = fetcher.index_map.find(ek)
             if loc:
                 source = loc.archive_hash
-            # Fall back to the loose CDN blob.
+            # Fall back to the loose CDN blob (full 32-char ekey URL).
             if data is None:
                 try:
-                    data = await cdn_client.fetch_data_async(p.hex(), quiet=True)
+                    data = await cdn_client.fetch_data_async(ek.hex(), quiet=True)
                     source = "loose"
                 except Exception:
                     data = None
             return DownloadResult(
-                ekey=p,
+                ekey=ek,
                 data=data,
                 error=None if data is not None else "not found",
                 source=source,
             )
 
-        await queue.submit(priority=0, ekey=prefix_bytes, coro_factory=make_factory)
+        await queue.submit(priority=0, ekey=full_ekey, coro_factory=make_factory)
 
     written = 0
     async for result in queue.run(total=len(missing_prefixes)):

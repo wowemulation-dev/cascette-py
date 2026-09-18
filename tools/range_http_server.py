@@ -258,9 +258,15 @@ class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
         cached = self.srv().cache_get(path) if cacheable else None
         if cached is not None:
             f.close()
-            self._emit_headers(206 if is_range else 200, ctype,
-                               content_length, start, end, file_size,
-                               fs.st_mtime)
+            self._emit_headers(
+                206 if is_range else 200,
+                ctype,
+                content_length,
+                start,
+                end,
+                file_size,
+                fs.st_mtime,
+            )
             return _BytesSource(cached, file_size, ctype, start, end)
 
         if range_header is None and cacheable:
@@ -269,13 +275,21 @@ class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
             if data is None:
                 return None
             self.srv().cache_put(path, fs.st_mtime, file_size, data)
-            self._emit_headers(200, ctype, content_length, 0, file_size - 1,
-                               file_size, fs.st_mtime)
+            self._emit_headers(
+                200, ctype, content_length, 0, file_size - 1, file_size, fs.st_mtime
+            )
             return _BytesSource(data, file_size, ctype, 0, file_size - 1)
 
         f.seek(start)
-        self._emit_headers(206 if is_range else 200, ctype,
-                           content_length, start, end, file_size, fs.st_mtime)
+        self._emit_headers(
+            206 if is_range else 200,
+            ctype,
+            content_length,
+            start,
+            end,
+            file_size,
+            fs.st_mtime,
+        )
         return _BoundedFile(f, content_length, start, file_size)
 
     @staticmethod
@@ -306,8 +320,9 @@ class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
             return max(0, file_size - rend), file_size - 1
         return None
 
-    def _emit_headers(self, status, ctype, content_length, start, end, file_size,
-                      mtime):
+    def _emit_headers(
+        self, status, ctype, content_length, start, end, file_size, mtime
+    ):
         """Send response headers for the given status and range."""
         self.send_response(status)
         self.send_header("Content-type", ctype)
@@ -316,6 +331,10 @@ class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Last-Modified", self.date_time_string(mtime))
+        # Ribbit v2 clients (1.15.6+ era) validate that the response echoes
+        # the requested location; without this header they report
+        # HTTP_RESPONSE_UNDEFINED (1099) and refuse the payload.
+        self.send_header("ACTUAL_LOCATION", self.path)
         self.end_headers()
 
     def _read_full(self, f, path, mtime, file_size):
@@ -331,7 +350,9 @@ class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
         if len(data) != file_size:
             # File changed (or truncated) between fstat and read.
             self.srv()._bump("truncations")
-            self.log_message("size changed for %s (%d != %d)", path, len(data), file_size)
+            self.log_message(
+                "size changed for %s (%d != %d)", path, len(data), file_size
+            )
             return None
         return data
 
@@ -348,7 +369,9 @@ class RangeHTTPRequestHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        return _BytesSource(payload, len(payload), "application/json", 0, len(payload) - 1)
+        return _BytesSource(
+            payload, len(payload), "application/json", 0, len(payload) - 1
+        )
 
     def log_message(self, format, *args):
         """Thread-safe log output with thread name prefix.
@@ -501,7 +524,11 @@ class _BytesSource:
     def read(self, size=-1):
         if self._pos >= len(self._data):
             return b""
-        chunk = self._data[self._pos : self._pos + size] if size >= 0 else self._data[self._pos :]
+        chunk = (
+            self._data[self._pos : self._pos + size]
+            if size >= 0
+            else self._data[self._pos :]
+        )
         self._pos += len(chunk)
         return chunk
 
