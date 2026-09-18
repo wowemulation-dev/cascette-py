@@ -661,12 +661,22 @@ def parse_local_idx_file(data: bytes) -> LocalIndexFileInfo:
 class LocalStorage:
     """Manages local CASC storage structure."""
 
-    def __init__(self, base_path: Path, *, shmem_version: int = 5):
+    def __init__(
+        self,
+        base_path: Path,
+        *,
+        shmem_version: int = 5,
+        kmt_segment_size: int = 0xFFC0000000,
+    ):
         """Initialize local storage.
 
         Args:
             base_path: Base installation directory (e.g., /path/to/wow)
             shmem_version: Shmem protocol version (4 or 5, default 5)
+            kmt_segment_size: KMT idx header segment_size (total addressable
+                space). 0xFFC0000000 (1023 GiB) for 1.15.6+ clients; 0x4000000000
+                (256 GiB) for 1.15.5-and-earlier clients (verified against the
+                31650 reference store).
         """
         self.base_path = base_path
         self.data_path = base_path / "Data" / DATA_DIR
@@ -675,6 +685,7 @@ class LocalStorage:
         self.shmem_path = base_path / "Data" / SHMEM_DIR
         self.ecache_path = base_path / "Data" / ECACHE_DIR
         self.shmem_version = shmem_version
+        self.kmt_segment_size = kmt_segment_size
 
         # Track current archive state
         self.current_archive_id = 0
@@ -996,7 +1007,7 @@ class LocalStorage:
           aligned: Update section (24-byte entries in 4KB pages), file
                    padded to IDX_FILE_SIZE (0x30000) total
         """
-        header = LocalIndexHeader(bucket=bucket)
+        header = LocalIndexHeader(bucket=bucket, segment_size=self.kmt_segment_size)
         header_data = header.to_bytes()  # 16 bytes
 
         # Serialize sorted entries

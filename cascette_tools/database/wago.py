@@ -262,6 +262,7 @@ class WagoClient:
                     local_header_version INTEGER, -- 30-byte LocalHeader version
                     segment_header_bytes INTEGER, -- 480-byte segment header size
                     shmem_version INTEGER,       -- shmem protocol version (v4)
+                    kmt_segment_size INTEGER,    -- KMT idx header segment_size (bytes 0x10-0x18)
                     -- provenance
                     source TEXT DEFAULT 'cdn',   -- cdn | container | manual
                     detected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -1112,6 +1113,7 @@ class WagoClient:
         local_header_version: int | None = None,
         segment_header_bytes: int | None = None,
         shmem_version: int | None = None,
+        kmt_segment_size: int | None = None,
         vfs_version: int | None = None,
         vfs_manifests: int | None = None,
         dl_flag_size: int | None = None,
@@ -1157,8 +1159,9 @@ class WagoClient:
                     archives, patch_archives,
                     patch_config_present, patch_manifest_present,
                     idx_version, local_header_version,
-                    segment_header_bytes, shmem_version, source
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    segment_header_bytes, shmem_version,
+                    kmt_segment_size, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(product, build, build_config) DO UPDATE SET
                     root_version = excluded.root_version,
                     install_version = excluded.install_version,
@@ -1183,6 +1186,7 @@ class WagoClient:
                     local_header_version = excluded.local_header_version,
                     segment_header_bytes = excluded.segment_header_bytes,
                     shmem_version = excluded.shmem_version,
+                    kmt_segment_size = excluded.kmt_segment_size,
                     source = excluded.source,
                     detected_at = CURRENT_TIMESTAMP
                 """,
@@ -1213,6 +1217,7 @@ class WagoClient:
                     local_header_version,
                     segment_header_bytes,
                     shmem_version,
+                    kmt_segment_size,
                     source,
                 ),
             )

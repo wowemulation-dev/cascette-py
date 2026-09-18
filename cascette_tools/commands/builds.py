@@ -1299,6 +1299,7 @@ def scan_formats(
                 local_header_version=fmts.local_header_version,
                 segment_header_bytes=fmts.segment_header_bytes,
                 shmem_version=fmts.shmem_version,
+                kmt_segment_size=fmts.kmt_segment_size,
                 source=source,
             )
             action = "inserted" if inserted else "updated"

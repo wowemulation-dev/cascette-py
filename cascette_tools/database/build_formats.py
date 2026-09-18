@@ -66,6 +66,11 @@ class BuildFormats:
     local_header_version: int | None = None
     segment_header_bytes: int | None = None
     shmem_version: int | None = None
+    # KMT idx header segment_size (bytes 0x10-0x18, LE u64): total
+    # addressable space. 0x4000000000 (256 GiB) for 1.15.5-and-earlier
+    # generations; 0xFFC0000000 (1023 GiB) since 1.15.6 — a store with a
+    # mismatched value is rejected by the client (needs-repair).
+    kmt_segment_size: int | None = None
 
     # Diagnostics
     warnings: list[str] = field(default_factory=list)
@@ -389,12 +394,17 @@ def detect_container_formats(install_path: str) -> BuildFormats:
         fmts.warnings.append("container: Data/data not found")
         return fmts
 
-    # IDX version: parse the first idx file
+    # IDX version + KMT header segment_size: parse the first idx file
     idx_files = sorted(data_dir.glob("*.idx"))
     if idx_files:
         try:
-            info = parse_local_idx_file(idx_files[0].read_bytes())
+            raw_idx = idx_files[0].read_bytes()
+            info = parse_local_idx_file(raw_idx)
             fmts.idx_version = info.version
+            if len(raw_idx) >= 0x18:
+                # Header bytes 0x10-0x18 (LE u64): total addressable space.
+                # 0x4000000000 (256 GiB) pre-1.15.6; 0xFFC0000000 since.
+                fmts.kmt_segment_size = int.from_bytes(raw_idx[0x10:0x18], "little")
         except Exception as e:  # noqa: BLE001
             fmts.warnings.append(f"container idx: {e}")
     else:
