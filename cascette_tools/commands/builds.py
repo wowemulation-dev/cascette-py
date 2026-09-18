@@ -908,7 +908,6 @@ def add_build(
         # MD5 is required by the Wago API for build_id derivation
         build_id = int(hashlib.new("md5", key.encode()).hexdigest()[:8], 16)
 
-
         # Parse build time if provided
         parsed_time = None
         if build_time:

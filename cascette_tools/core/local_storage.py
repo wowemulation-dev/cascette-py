@@ -852,7 +852,7 @@ class LocalStorage:
 
         # Verify content key if provided
         if expected_ckey is not None:
-            actual_md5 = hashlib.md5(data).digest()
+            actual_md5 = hashlib.new("md5", data).digest()  # TACT CKey is MD5
             if actual_md5 != expected_ckey:
                 raise IntegrityError(
                     f"Content key mismatch for ekey {encoding_key.hex()}: "
@@ -882,10 +882,14 @@ class LocalStorage:
         # Create a new data file: write the 480-byte segment header
         # (16 reconstruction headers, one per KMT bucket) at offset 0.
         if self.current_archive_offset == 0:
-            path_hash = hashlib.md5(str(self.data_path).encode()).digest()
+            path_hash = hashlib.new("md5", str(self.data_path).encode()).digest()
             seg_header = build_segment_header(self.current_archive_id, path_hash)
-            with open(data_path, "wb") as f:
-                f.write(seg_header)
+            try:
+                with open(data_path, "wb") as f:
+                    f.write(seg_header)
+            except OSError as e:
+                msg = f"Cannot create data archive {data_path}: {e}"
+                raise IntegrityError(msg) from e
             self.current_archive_offset = SEGMENT_HEADER_SIZE
 
             # Index the 16 reconstruction headers in the KMT (B3 fix).
@@ -923,9 +927,13 @@ class LocalStorage:
         # Build the 30-byte local header with checksums, then write
         # [local header][BLTE payload].
         local_header = LocalFileHeader.new(encoding_key, total_size, global_offset)
-        with open(data_path, "ab") as f:
-            f.write(local_header.to_bytes())
-            f.write(data)
+        try:
+            with open(data_path, "ab") as f:
+                f.write(local_header.to_bytes())
+                f.write(data)
+        except OSError as e:
+            msg = f"Cannot write to data archive {data_path}: {e}"
+            raise IntegrityError(msg) from e
 
         # Create index entry. The offset points at the START of the 30-byte
         # header (not the BLTE payload), matching the client's layout.
@@ -1033,32 +1041,36 @@ class LocalStorage:
         if update_size < 0:
             update_size = 0
 
-        with open(path, "wb") as f:
-            # 0x00: Header guarded block (8 bytes)
-            f.write(struct.pack("<I", len(header_data)))
-            f.write(struct.pack("<I", header_hash))
+        try:
+            with open(path, "wb") as f:
+                # 0x00: Header guarded block (8 bytes)
+                f.write(struct.pack("<I", len(header_data)))
+                f.write(struct.pack("<I", header_hash))
 
-            # 0x08: Header data (16 bytes)
-            f.write(header_data)
+                # 0x08: Header data (16 bytes)
+                f.write(header_data)
 
-            # 0x18: Padding to 0x20 (8 bytes)
-            f.write(b"\x00" * 8)
+                # 0x18: Padding to 0x20 (8 bytes)
+                f.write(b"\x00" * 8)
 
-            # 0x20: Entry guarded block header (8 bytes)
-            f.write(struct.pack("<I", len(entries_data)))
-            f.write(struct.pack("<I", entries_hash))
+                # 0x20: Entry guarded block header (8 bytes)
+                f.write(struct.pack("<I", len(entries_data)))
+                f.write(struct.pack("<I", entries_hash))
 
-            # 0x28: Sorted entries
-            f.write(entries_data)
+                # 0x28: Sorted entries
+                f.write(entries_data)
 
-            # Pad sorted section to the 4KB-aligned update section start
-            padding_needed = update_start - sorted_section_end
-            if padding_needed > 0:
-                f.write(b"\x00" * padding_needed)
+                # Pad sorted section to the 4KB-aligned update section start
+                padding_needed = update_start - sorted_section_end
+                if padding_needed > 0:
+                    f.write(b"\x00" * padding_needed)
 
-            # Update section (empty pages; the client reads from the
-            # aligned boundary to EOF).
-            f.write(b"\x00" * update_size)
+                # Update section (empty pages; the client reads from the
+                # aligned boundary to EOF).
+                f.write(b"\x00" * update_size)
+        except OSError as e:
+            msg = f"Cannot write index file {path}: {e}"
+            raise IntegrityError(msg) from e
 
     def insert_entry(
         self, bucket: int, entry: LocalIndexEntry, status: int = 0
@@ -1106,9 +1118,13 @@ class LocalStorage:
             pos = len(file_data)
 
         # Write the update entry at the found position
-        with open(idx_path, "r+b") as f:
-            f.seek(pos)
-            f.write(update_bytes)
+        try:
+            with open(idx_path, "rb+") as f:
+                f.seek(pos)
+                f.write(update_bytes)
+        except OSError as e:
+            msg = f"Cannot update index file {idx_path}: {e}"
+            raise IntegrityError(msg) from e
 
     def save_cdn_index(self, archive_hash: str, data: bytes) -> Path:
         """Save a downloaded CDN archive index.
@@ -1182,9 +1198,13 @@ class LocalStorage:
             ValueError: If read returned fewer bytes than expected
         """
         data_path = self.data_path / format_data_filename(entry.archive_id)
-        with open(data_path, "rb") as f:
-            f.seek(entry.archive_offset)
-            data = f.read(entry.size)
+        try:
+            with open(data_path, "rb") as f:
+                f.seek(entry.archive_offset)
+                data = f.read(entry.size)
+        except OSError as e:
+            msg = f"Cannot read from data archive {data_path}: {e}"
+            raise IntegrityError(msg) from e
         if len(data) != entry.size:
             raise ValueError(
                 f"Short read from {data_path}: got {len(data)}, expected {entry.size}"

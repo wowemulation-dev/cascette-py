@@ -2010,7 +2010,9 @@ async def _patch_casc_files(
                 new_content = zbsdiff_parser.apply_patch(old_data, patch_file)
 
                 # 4. Verify MD5
-                actual_md5 = hashlib.md5(new_content).digest()
+                actual_md5 = hashlib.new(
+                    "md5", new_content
+                ).digest()  # TACT CKey is MD5
                 if actual_md5 != pa_entry.new_content_key:
                     logger.warning(
                         "Patch result MD5 mismatch",

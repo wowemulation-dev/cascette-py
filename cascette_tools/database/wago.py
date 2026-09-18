@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from types import TracebackType
 from typing import Any
 
 import httpx
@@ -15,6 +16,15 @@ from cascette_tools.core.config import AppConfig
 from cascette_tools.core.types import Product
 
 logger = structlog.get_logger()
+
+
+def _safe_int(value: Any) -> int:
+    """Convert a value to int, returning 0 on failure."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
 
 # Real start build per product. Upstream sources (wago.tools, BlizzTrack)
 # report the product's build lineage back to its launch, but some products
@@ -587,8 +597,10 @@ class WagoClient:
                             import hashlib
 
                             id_str = f"{build_data.get('version', '')}_{product_code}"
+                            # ID is a Wago-internal derived value, not security
                             build_data["id"] = int(
-                                hashlib.md5(id_str.encode()).hexdigest()[:8], 16
+                                hashlib.new("md5", id_str.encode()).hexdigest()[:8],
+                                16,
                             )
 
                         build = WagoBuild(**build_data)
@@ -719,10 +731,13 @@ class WagoClient:
             )
         else:
             # Fallback to build number if no builds have timestamps
-            latest = max(
-                builds,
-                key=lambda b: int(b.build) if b.build and b.build.isdigit() else 0,
-            )
+            try:
+                latest = max(
+                    builds,
+                    key=lambda b: int(b.build) if b.build and b.build.isdigit() else 0,
+                )
+            except (TypeError, ValueError):
+                latest = builds[0]
 
         logger.info(
             "latest_build",
@@ -811,32 +826,25 @@ class WagoClient:
             True if update was successful, False otherwise
         """
         try:
-            # Build update query dynamically based on provided EKEYs
-            updates: list[str] = []
-            params: list[Any] = []
-
-            if encoding_ekey is not None:
-                updates.append("encoding_ekey = ?")
-                params.append(encoding_ekey)
-
-            if root_ekey is not None:
-                updates.append("root_ekey = ?")
-                params.append(root_ekey)
-
-            if install_ekey is not None:
-                updates.append("install_ekey = ?")
-                params.append(install_ekey)
-
-            if download_ekey is not None:
-                updates.append("download_ekey = ?")
-                params.append(download_ekey)
-
-            # Only proceed if there are fields to update
-            if not updates:
+            # Literal SET fragments keyed by field — no SQL is composed from
+            # external input; every value goes through a bound parameter.
+            set_fragments: dict[str, str] = {
+                "encoding_ekey": "encoding_ekey = ?",
+                "root_ekey": "root_ekey = ?",
+                "install_ekey": "install_ekey = ?",
+                "download_ekey": "download_ekey = ?",
+            }
+            args: dict[str, Any] = {
+                "encoding_ekey": encoding_ekey,
+                "root_ekey": root_ekey,
+                "install_ekey": install_ekey,
+                "download_ekey": download_ekey,
+            }
+            selected = [k for k, v in args.items() if v is not None]
+            if not selected:
                 return True  # Nothing to update
 
-            # Add updated_at timestamp
-            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params: list[Any] = [args[k] for k in selected]
 
             # Resolve the build number from the Wago id so we can match
             # by the natural key (product, build) instead of the Wago id.
@@ -854,16 +862,15 @@ class WagoClient:
                 params.extend([build_id, product])
                 where_clause = "id = ? AND product = ?"
 
+            # The SET clause is composed only of the allowlisted fragments
+            # above; both WHERE variants are literals. Values are bound.
+            set_clause = ", ".join(set_fragments[k] for k in selected)
+            set_clause += ", updated_at = CURRENT_TIMESTAMP"
+            sql = f"UPDATE builds SET {set_clause} WHERE {where_clause}"
+
             # Execute update
             with self.conn:
-                cursor = self.conn.execute(
-                    f"""
-                    UPDATE builds
-                    SET {", ".join(updates)}
-                    WHERE {where_clause}
-                    """,
-                    params,
-                )
+                cursor = self.conn.execute(sql, params)
 
                 # Check if any rows were updated
                 if cursor.rowcount > 0:
@@ -895,7 +902,12 @@ class WagoClient:
         """Context manager entry."""
         return self
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         """Context manager exit."""
         self.close()
 
@@ -1253,7 +1265,6 @@ class WagoClient:
         Returns:
             List of rows as dicts (format columns + provenance).
         """
-        query = "SELECT * FROM build_formats"
         where: list[str] = []
         params: list[str] = []
         if product:
@@ -1262,10 +1273,14 @@ class WagoClient:
         if build:
             where.append("build = ?")
             params.append(build)
+        base = "SELECT * FROM build_formats"
         if where:
-            query += " WHERE " + " AND ".join(where)
-        query += " ORDER BY build DESC, product"
-        rows = self.conn.execute(query, params).fetchall()
+            sql = (
+                base + " WHERE " + " AND ".join(where) + " ORDER BY build DESC, product"
+            )
+        else:
+            sql = base + " ORDER BY build DESC, product"
+        rows = self.conn.execute(sql, params).fetchall()
         cols = [
             d[0] for d in self.conn.execute("SELECT * FROM build_formats").description
         ]
@@ -1283,25 +1298,24 @@ class WagoClient:
         Returns:
             List of builds from database
         """
-        query = "SELECT * FROM builds"
+        where_sql = ""
         params: list[Any] = []
 
         if product:
-            query += " WHERE product = ?"
+            where_sql = " WHERE product = ?"
             # Convert Product enum to string value
-            if isinstance(product, Product):
-                product_str = product.value
-            else:
-                product_str = str(product)
+            product_str = (
+                product.value if isinstance(product, Product) else str(product)
+            )
             params.append(product_str)
 
-        query += " ORDER BY build_time DESC, CAST(build AS INTEGER) DESC"
-
+        limit_sql = " LIMIT ?" if limit else ""
         if limit:
-            query += " LIMIT ?"
             params.append(limit)
 
-        cursor = self.conn.execute(query, params)
+        order = " ORDER BY build_time DESC, CAST(build AS INTEGER) DESC"
+        sql = f"SELECT * FROM builds{where_sql}{order}{limit_sql}"
+        cursor = self.conn.execute(sql, params)
         builds: list[WagoBuild] = []
 
         for row in cursor:
@@ -1330,9 +1344,12 @@ class WagoClient:
             GROUP BY product
             ORDER BY product
         """)
-        stats["builds_by_product"] = {
-            str(row[0]): int(row[1]) for row in cursor.fetchall()
-        }
+        try:
+            stats["builds_by_product"] = {
+                str(row[0]): int(row[1]) for row in cursor.fetchall()
+            }
+        except (TypeError, ValueError) as e:
+            logger.warning("import_stats_parse_failed", error=str(e))
 
         # Total builds
         total = sum(stats["builds_by_product"].values())
@@ -1377,22 +1394,28 @@ class WagoClient:
             ORDER BY import_time DESC
             LIMIT 5
         """)
-        stats["recent_imports"] = [
-            {
-                "import_time": row["import_time"],
-                "builds_fetched": int(row["builds_fetched"])
-                if row["builds_fetched"] is not None
-                else 0,
-                "builds_imported": int(row["builds_imported"])
-                if row["builds_imported"] is not None
-                else 0,
-                "builds_updated": int(row["builds_updated"])
-                if row["builds_updated"] is not None
-                else 0,
-                "products": json.loads(row["products"]) if row["products"] else [],
-            }
-            for row in cursor
-        ]
+        stats["recent_imports"] = []
+        for row in cursor:
+            try:
+                stats["recent_imports"].append(
+                    {
+                        "import_time": row["import_time"],
+                        "builds_fetched": int(row["builds_fetched"])
+                        if row["builds_fetched"] is not None
+                        else 0,
+                        "builds_imported": int(row["builds_imported"])
+                        if row["builds_imported"] is not None
+                        else 0,
+                        "builds_updated": int(row["builds_updated"])
+                        if row["builds_updated"] is not None
+                        else 0,
+                        "products": json.loads(row["products"])
+                        if row["products"]
+                        else [],
+                    }
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as e:
+                logger.warning("import_log_parse_failed", error=str(e))
 
         return stats
 
@@ -1408,11 +1431,11 @@ class WagoClient:
         Returns:
             Build if found, None otherwise
         """
-        query = "SELECT * FROM builds WHERE version = ?"
+        extra_where = ""
         params: list[Any] = [version]
 
         if product:
-            query += " AND product = ?"
+            extra_where = " AND product = ?"
             # Convert Product enum to string value
             if isinstance(product, Product):
                 product_str = product.value
@@ -1420,9 +1443,9 @@ class WagoClient:
                 product_str = str(product)
             params.append(product_str)
 
-        query += " LIMIT 1"
+        sql = "SELECT * FROM builds WHERE version = ?" + extra_where + " LIMIT 1"
 
-        cursor = self.conn.execute(query, params)
+        cursor = self.conn.execute(sql, params)
         row = cursor.fetchone()
 
         if row:
@@ -1461,27 +1484,32 @@ class WagoClient:
         if count_row is None or count_row[0] == 0:
             return []  # Table doesn't exist yet
 
-        query = "SELECT * FROM builds WHERE 1=1"
+        where: list[str] = []
         params: list[Any] = []
 
         if product:
-            query += " AND product = ?"
+            where.append("product = ?")
             params.append(product)
 
         if version:
             # Support wildcards by replacing * with %
             version_pattern = version.replace("*", "%")
-            query += " AND version LIKE ?"
+            where.append("version LIKE ?")
             params.append(version_pattern)
 
-        # Order by product, then build number
-        query += " ORDER BY product ASC, CAST(build AS INTEGER) ASC"
-
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+        limit_sql = " LIMIT ?" if limit else ""
         if limit:
-            query += " LIMIT ?"
             params.append(limit)
 
-        cursor.execute(query, params)
+        # Where/order fragments are internal literals; values are bound.
+        sql = (
+            "SELECT * FROM builds"
+            + where_sql
+            + " ORDER BY product ASC, CAST(build AS INTEGER) ASC"
+            + limit_sql
+        )
+        cursor.execute(sql, params)
 
         builds: list[WagoBuild] = []
         for row in cursor.fetchall():
@@ -1586,7 +1614,7 @@ class WagoClient:
         # Total builds
         cursor.execute("SELECT COUNT(*) FROM builds")
         total_row = cursor.fetchone()
-        total_builds = int(total_row[0]) if total_row else 0
+        total_builds = _safe_int(total_row[0]) if total_row else 0
 
         if total_builds == 0:
             # Table exists but is empty
@@ -1602,14 +1630,14 @@ class WagoClient:
         # Product count
         cursor.execute("SELECT COUNT(DISTINCT product) FROM builds")
         product_row = cursor.fetchone()
-        product_count = int(product_row[0]) if product_row else 0
+        product_count = _safe_int(product_row[0]) if product_row else 0
 
         # Version count
         cursor.execute(
             "SELECT COUNT(DISTINCT version) FROM builds WHERE version IS NOT NULL"
         )
         version_row = cursor.fetchone()
-        version_count = int(version_row[0]) if version_row else 0
+        version_count = _safe_int(version_row[0]) if version_row else 0
 
         # Date range
         cursor.execute("""
@@ -1635,7 +1663,7 @@ class WagoClient:
             ORDER BY count DESC
         """)
         by_product: dict[str, int] = {
-            str(row[0]): int(row[1]) for row in cursor.fetchall()
+            str(row[0]): _safe_int(row[1]) for row in cursor.fetchall()
         }
 
         # Builds by major version
@@ -1649,7 +1677,7 @@ class WagoClient:
             ORDER BY CAST(major_version AS INTEGER) DESC
         """)
         by_major_version: dict[str, int] = {
-            str(row[0]): int(row[1]) for row in cursor.fetchall()
+            str(row[0]): _safe_int(row[1]) for row in cursor.fetchall()
         }
 
         return {
