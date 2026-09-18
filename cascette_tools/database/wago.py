@@ -442,8 +442,12 @@ class WagoClient:
         Returns:
             List of cached builds
         """
-        with open(self.cache_file) as f:
-            data: list[dict[str, Any]] = json.load(f)
+        try:
+            with open(self.cache_file) as f:
+                data: list[dict[str, Any]] = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            logger.warning("cache_load_failed", error=str(e))
+            return []
 
         builds: list[WagoBuild] = []
         for item in data:
@@ -473,8 +477,12 @@ class WagoClient:
             data.append(item)
 
         # Save builds
-        with open(self.cache_file, "w") as f:
-            json.dump(data, f, indent=2)
+        try:
+            with open(self.cache_file, "w") as f:
+                json.dump(data, f, indent=2)
+        except OSError as e:
+            logger.warning("cache_write_failed", error=str(e))
+            return
 
         # Save metadata
         now = datetime.now(UTC)
@@ -484,8 +492,11 @@ class WagoClient:
             build_count=len(builds),
         )
 
-        with open(self.metadata_file, "w") as f:
-            json.dump(metadata.model_dump(mode="json"), f, indent=2, default=str)
+        try:
+            with open(self.metadata_file, "w") as f:
+                json.dump(metadata.model_dump(mode="json"), f, indent=2, default=str)
+        except OSError as e:
+            logger.warning("cache_metadata_write_failed", error=str(e))
 
         logger.info(
             "cache_saved",
@@ -708,7 +719,10 @@ class WagoClient:
             )
         else:
             # Fallback to build number if no builds have timestamps
-            latest = max(builds, key=lambda b: int(b.build) if b.build.isdigit() else 0)
+            latest = max(
+                builds,
+                key=lambda b: int(b.build) if b.build and b.build.isdigit() else 0,
+            )
 
         logger.info(
             "latest_build",
@@ -749,8 +763,12 @@ class WagoClient:
                 "exists": self.cache_file.exists(),
             }
 
-        with open(self.metadata_file) as f:
-            metadata = WagoCacheMetadata(**json.load(f))
+        try:
+            with open(self.metadata_file) as f:
+                metadata = WagoCacheMetadata(**json.load(f))
+        except (OSError, ValueError) as e:
+            logger.warning("cache_metadata_load_failed", error=str(e))
+            return {"valid": False, "exists": self.metadata_file.exists()}
 
         now = datetime.now(UTC)
         age = now - metadata.fetch_time

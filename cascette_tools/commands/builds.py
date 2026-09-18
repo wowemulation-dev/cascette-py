@@ -905,7 +905,9 @@ def add_build(
             key = f"{build_config}_{product}"
         else:
             key = f"{version}_{product}"
-        build_id = int(hashlib.md5(key.encode()).hexdigest()[:8], 16)
+        # MD5 is required by the Wago API for build_id derivation
+        build_id = int(hashlib.new("md5", key.encode()).hexdigest()[:8], 16)
+
 
         # Parse build time if provided
         parsed_time = None
@@ -1363,7 +1365,7 @@ def loose_files(
       cascette builds loose-files 2c9159a... c54b41b... --paths \
         --tags Windows,x86_64,enUS
     """
-    config_obj, console, _, debug = _get_context_objects(ctx)
+    _config_obj, console, _, debug = _get_context_objects(ctx)
 
     try:
         from cascette_tools.core.types import Product as ProductEnum
