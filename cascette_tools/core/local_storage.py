@@ -407,10 +407,14 @@ class LocalIndexHeader:
     storage_offset_length: int = 5
     ekey_length: int = 9
     file_offset_bits: int = 30
-    # Reference installations write (1 << file_offset_bits) * 256 =
-    # 0x4000000000 (256 GiB total addressable across 256 archives).
-    # A single-segment 1 GiB value would not match what the client reads.
-    segment_size: int = (1 << 30) * 256
+    # Total addressable space across the virtual data files. Semantics
+    # changed with the 1.15.6 client generation (verified against its
+    # own bootstrap store): 1.15.5-and-earlier clients write
+    # (1 << file_offset_bits) * 256 = 0x4000000000 (256 GiB over 256
+    # archives); the 1.15.6 client writes and REQUIRES
+    # 0xFFC0000000 (1023 GiB) — a store with the old value is rejected
+    # with "Truncated KMT update section" / needs-repair.
+    segment_size: int = 0xFFC0000000
 
     def to_bytes(self) -> bytes:
         """Serialize header to 16 bytes (without guarded block header)."""

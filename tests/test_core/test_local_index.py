@@ -478,7 +478,7 @@ class TestParseRoundtrip:
         assert stored_hash == computed_hash
 
     def test_segment_size_roundtrip(self, tmp_path: pytest.TempPathFactory) -> None:
-        """Segment size field survives roundtrip (0x4000000000)."""
+        """Segment size field survives roundtrip (0xFFC0000000, 1.15.6+ value)."""
         storage = LocalStorage(tmp_path)  # type: ignore[arg-type]
         storage.initialize()
 
@@ -488,7 +488,7 @@ class TestParseRoundtrip:
         data = idx_path.read_bytes()
         info = parse_local_idx_file(data)
 
-        assert info.segment_size == (1 << 30) * 256
+        assert info.segment_size == 0xFFC0000000
 
 
 class TestInsertEntry:
