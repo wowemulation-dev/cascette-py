@@ -1,8 +1,12 @@
 """Tests for cascette_tools.__main__ module."""
 
+from importlib.metadata import version as pkg_version
+
 from click.testing import CliRunner
 
 from cascette_tools.__main__ import main
+
+EXPECTED_VERSION = pkg_version("cascette-tools")
 
 
 class TestMainCLI:
@@ -24,14 +28,14 @@ class TestMainCLI:
         import re
 
         clean_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
-        assert "cascette-tools 0.3.0" in clean_output
+        assert f"cascette-tools {EXPECTED_VERSION}" in clean_output
 
     def test_version_option(self) -> None:
         """Test --version option."""
         runner = CliRunner()
         result = runner.invoke(main, ["--version"])
         assert result.exit_code == 0
-        assert "0.3.0" in result.output
+        assert EXPECTED_VERSION in result.output
 
     def test_verbose_flag(self) -> None:
         """Test verbose flag is accepted."""

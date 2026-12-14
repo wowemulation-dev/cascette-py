@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+from importlib.metadata import version as pkg_version
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +13,8 @@ from click.testing import CliRunner
 
 from cascette_tools.__main__ import main
 from cascette_tools.core.config import AppConfig
+
+EXPECTED_VERSION = pkg_version("cascette-tools")
 
 
 class TestMainCLI:
@@ -36,7 +39,7 @@ class TestMainCLI:
         import re
 
         clean_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
-        assert "cascette-tools 0.3.0" in clean_output
+        assert f"cascette-tools {EXPECTED_VERSION}" in clean_output
 
     def test_version_command_verbose(self) -> None:
         """Test version command with verbose flag."""
@@ -46,7 +49,7 @@ class TestMainCLI:
         import re
 
         clean_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
-        assert "cascette-tools 0.3.0" in clean_output
+        assert f"cascette-tools {EXPECTED_VERSION}" in clean_output
         assert "Python" in clean_output
         assert "Platform:" in clean_output
 
@@ -58,7 +61,7 @@ class TestMainCLI:
         # Parse JSON output - strip whitespace
         json_output = json.loads(result.output.strip())
         assert json_output["name"] == "cascette-tools"
-        assert json_output["version"] == "0.3.0"
+        assert json_output["version"] == EXPECTED_VERSION
         assert "python_version" in json_output
         assert "platform" in json_output
 

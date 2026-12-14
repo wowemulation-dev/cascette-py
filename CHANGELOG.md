@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Added
 
 - `wowf` (World of Warcraft: Forever) product code: added to the `Product`
@@ -30,8 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   versions/cdns files.
 - `tools/range_http_server.py` and `tools/setup_local_ribbit.sh`, imported
   from cascette-rs for local CDN mirror serving.
-
-
 - `LocalStorage` now writes the agent-format local data files the 1.13.2
   client accepts: a 480-byte segment header (16 reconstruction headers, one
   per KMT bucket) at `data.000` offset 0, and a 30-byte `LocalHeader`
@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirroring cascette-rs.
 - `LocalStorage.load_existing_entries` restores the archive write position
   so resumed installs append after existing data instead of overwriting it.
+
 ### Fixed
 
 - BLTE '4' (LZ4) chunks now use the bnl stream framing verified against the
@@ -138,6 +139,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Local .idx file parser (V7/V8 format) for scanning existing installations
 - Multi-locale tag parsing from `.build.info` with speech/text content flags
 - Test suite for `BuildInfoParser` with 24 tests
+
 ### Changed
 
 - CDN mirror selection moved from hardcoded `_get_cdn_mirrors_for_product()` in
@@ -182,10 +184,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pyright now runs over `tests/` in addition to `cascette_tools`
 - Console output is TTY-aware: piped output renders plain text without ANSI
   escape sequences
+
 ### Fixed
 
 - Patch archive parser incorrectly rejecting extended header flag (now properly parses encoding info)
-- ZBSDIFF parser using wrong byte order for size fields (changed from big-endian >Q to little-endian <q)
+- ZBSDIFF parser using wrong byte order for size fields (changed from
+  big-endian >Q to little-endian <q)
 - ZBSDIFF control entry parsing using two's complement instead of sign-magnitude encoding
 - TACT key sync returning 0 keys due to semicolon-split parser on space-separated data
 - Tag parsing now correctly extracts all locales from colon-separated groups
