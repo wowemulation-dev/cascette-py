@@ -158,14 +158,17 @@ def default_subfolder(product: str) -> str:
     """Product subfolder for loose files, derived from the product code.
 
     WoW Classic Era and Titan builds place their loose install files under
-    ``_classic_era_`` / ``_classic_titan_`` respectively; all other WoW
-    products use ``_classic_``. A ``None`` subfolder (user did not pass
-    ``--subfolder``) resolves to this value.
+    ``_classic_era_`` / ``_classic_titan_`` respectively; World of Warcraft
+    Forever uses ``_forever_``; all other WoW products use ``_classic_``. A
+    ``None`` subfolder (user did not pass ``--subfolder``) resolves to this
+    value.
     """
     if product == Product.WOW_CLASSIC_ERA.value:
         return "_classic_era_"
     if product == Product.WOW_CLASSIC_TITAN.value:
         return "_classic_titan_"
+    if product == Product.WOW_FOREVER.value:
+        return "_forever_"
     return "_classic_"
 
 
@@ -3813,6 +3816,7 @@ async def _download_containerless_files(
             "wow_classic_era",
             "wow_classic_titan",
             "wow_anniversary",
+            "wowf",
         ]
     ),
     default="wow_classic_era",
@@ -4155,6 +4159,7 @@ def install_containerless(
             "wow_classic_era",
             "wow_classic_titan",
             "wow_anniversary",
+            "wowf",
         ]
     ),
     default="wow_classic_era",

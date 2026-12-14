@@ -30,6 +30,7 @@ _ACCEPTABLE_PRODUCTS: dict[str, set[str]] = {
     'wow_classic_era': {'wow_classic_era', 'wow_classic'},  # pre-split 1.13.x
     'wow_classic_titan': {'wow_classic_titan'},
     'wow_anniversary': {'wow_anniversary'},
+    'wowf': {'wowf'},
 }
 
 # Additional product codes to accept only when the patch version matches.
@@ -41,6 +42,7 @@ _VERSION_VERIFIED_PRODUCTS: dict[str, set[str]] = {
     'wow_classic_era': {'wow_classic_era_ptr', 'wow_classic_ptr'},
     'wow_classic_titan': set(),
     'wow_anniversary': set(),
+    'wowf': set(),
 }
 
 

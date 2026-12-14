@@ -272,7 +272,7 @@ def main():
     parser.add_argument(
         "--product",
         default="wow_classic_era",
-        choices=["wow", "wow_classic", "wow_classic_era", "wow_classic_titan", "wow_anniversary", "agent", "bna"],
+        choices=["wow", "wow_classic", "wow_classic_era", "wow_classic_titan", "wow_anniversary", "wowf", "agent", "bna"],
         help="Product to fetch builds for (default: wow_classic_era)"
     )
     parser.add_argument(

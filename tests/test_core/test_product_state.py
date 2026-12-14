@@ -79,6 +79,9 @@ class TestGetProductDirectoryName:
     def test_wow_anniversary(self) -> None:
         assert get_product_directory_name("wow_anniversary") == "_anniversary_"
 
+    def test_wow_forever(self) -> None:
+        assert get_product_directory_name("wowf") == "_forever_"
+
     def test_wowt(self) -> None:
         assert get_product_directory_name("wowt") == "_ptr_"
 

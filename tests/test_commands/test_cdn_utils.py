@@ -39,6 +39,11 @@ class TestResolveMirrorsForCdnCommands:
         mirrors = resolve_mirrors_for_product("wow_anniversary", MirrorSettings())
         assert len(mirrors) == 3
 
+    def test_wowf_product(self) -> None:
+        mirrors = resolve_mirrors_for_product("wowf", MirrorSettings())
+        assert len(mirrors) == 3
+        assert mirrors == DEFAULT_FAMILY_MIRRORS["wow"]
+
     def test_non_wow_product_agent(self) -> None:
         mirrors = resolve_mirrors_for_product("agent", MirrorSettings())
         assert len(mirrors) == 3

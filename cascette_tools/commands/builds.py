@@ -12,6 +12,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
 from cascette_tools.core.config import AppConfig
+from cascette_tools.core.product_state import get_product_directory_name
 from cascette_tools.database.wago import WagoBuild
 
 # All products supported across both sync sources.
@@ -24,6 +25,7 @@ _ALL_PRODUCTS = [
     "wow_classic_era",
     "wow_classic_titan",
     "wow_anniversary",
+    "wowf",
 ]
 
 
@@ -67,7 +69,7 @@ def builds_group() -> None:
     Syncs build metadata from three sources:
 
     - Wago.tools: WoW product family (wow, wow_classic, wow_classic_era,
-      wow_classic_titan, wow_anniversary) with decoded manifest EKEYs.
+      wow_classic_titan, wow_anniversary, wowf) with decoded manifest EKEYs.
     - BlizzTrack: All TACT products including agent and bna. Covers
       current versions and archived seqn history.
     - Ribbit: Current live versions directly from Blizzard's TACT
@@ -88,6 +90,7 @@ _RIBBIT_PRODUCTS = [
     "wow_classic_era",
     "wow_classic_titan",
     "wow_anniversary",
+    "wowf",
 ]
 
 
@@ -1655,9 +1658,9 @@ def archive_pristine(
             raise click.Abort()
         console.print(f"  Build: {version} ({product})")
 
-        # 2. Locate the game executable (product subfolder). 1.13.2 ships
-        # Wow.exe; 1.13.3+ renamed it to WowClassic.exe. Check both.
-        subdir = "_classic_era_" if product == "wow_classic_era" else "_classic_"
+        # 2. Locate the game executable (product subfolder). The subfolder
+        # depends on the product (e.g. _classic_, _classic_era_, _forever_).
+        subdir = get_product_directory_name(product) or "_classic_"
         exe = None
         for exe_name in ("Wow.exe", "WowClassic.exe"):
             cand = install_path / subdir / exe_name

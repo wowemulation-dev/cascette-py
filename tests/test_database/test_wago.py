@@ -764,6 +764,7 @@ class TestWagoClient:
             "wow_classic_era",
             "wow_classic_titan",
             "wow_anniversary",
+            "wowf",
         ]
 
     def test_product_families_constant(self):
@@ -778,6 +779,7 @@ class TestWagoClient:
             "wow_classic_era",
             "wow_classic_titan",
             "wow_anniversary",
+            "wowf",
         ]
 
     def test_cache_lifetime_constant(self):

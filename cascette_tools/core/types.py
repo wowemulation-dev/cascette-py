@@ -32,6 +32,7 @@ class Product(StrEnum):
     WOW_CLASSIC_ERA = "wow_classic_era"
     WOW_CLASSIC_TITAN = "wow_classic_titan"
     WOW_ANNIVERSARY = "wow_anniversary"
+    WOW_FOREVER = "wowf"
     WOW_BETA = "wowt"
     WOW_PTR = "wowxptr"
     DIABLO_4 = "fenris"
@@ -75,6 +76,7 @@ PRODUCT_FAMILY_MAP: dict[Product, ProductFamily] = {
     Product.WOW_CLASSIC_ERA: ProductFamily.WOW,
     Product.WOW_CLASSIC_TITAN: ProductFamily.WOW,
     Product.WOW_ANNIVERSARY: ProductFamily.WOW,
+    Product.WOW_FOREVER: ProductFamily.WOW,
     Product.WOW_BETA: ProductFamily.WOW,
     Product.WOW_PTR: ProductFamily.WOW,
     Product.DIABLO_4: ProductFamily.DIABLO,

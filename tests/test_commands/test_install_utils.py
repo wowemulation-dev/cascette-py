@@ -80,6 +80,7 @@ class TestGetProductEnum:
             "wow_classic_era",
             "wow_classic_titan",
             "wow_anniversary",
+            "wowf",
             "wowt",
             "wowxptr",
             "fenris",

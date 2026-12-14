@@ -146,6 +146,7 @@ class WagoClient:
         "wow_classic_era",
         "wow_classic_titan",
         "wow_anniversary",
+        "wowf",
     ]
     PRODUCT_FAMILIES = {
         "wow": [
@@ -154,6 +155,7 @@ class WagoClient:
             "wow_classic_era",
             "wow_classic_titan",
             "wow_anniversary",
+            "wowf",
         ],
         "agent": ["agent"],
         "bna": ["bna"],

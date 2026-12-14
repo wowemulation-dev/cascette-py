@@ -254,7 +254,8 @@ client enter the Battle.net agent bootstrap instead of launching the game
 
 **Fix (landed)**: `default_subfolder(product)` helper returns
 `_classic_era_` for `wow_classic_era`, `_classic_titan_` for
-`wow_classic_titan`, else `_classic_`. The `--subfolder` option defaults
+`wow_classic_titan`, `_forever_` for `wowf`, else `_classic_`. The
+`--subfolder` option defaults
 to `None` and resolves per-product in `install_to_casc`; the
 containerless→container route passes `default_subfolder(product)`.
 Verified on 1.13.7.38704: loose files land in `_classic_era_`, client

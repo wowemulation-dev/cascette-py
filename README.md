@@ -316,7 +316,7 @@ cascette cdn manifests wow
 cascette cdn build wow 11.0.2.56461
 
 # This downloads build metadata and manifest files for analysis
-# Products include: wow, wow_classic, wow_classic_era, wow_classic_titan, wow_anniversary, wowt, wow_beta
+# Products include: wow, wow_classic, wow_classic_era, wow_classic_titan, wow_anniversary, wowf, wowt, wow_beta
 ```
 
 Wago.tools data provides:
@@ -572,7 +572,7 @@ ls -la ~/.local/share/cascette-tools/wago_cache/
 - **Coverage**: 1,900+ builds from WoD 6.0.x through current
 
 - **Products**: wow, wow_classic, wow_classic_era, wow_classic_titan,
-  wow_anniversary, wowt, wow_beta, and more
+  wow_anniversary, wowf, wowt, wow_beta, and more
 
 - **Freshness**: Updated regularly as new builds are released
 

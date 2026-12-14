@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `wowf` (World of Warcraft: Forever) product code: added to the `Product`
+  enum, product family map, and the Wago/BlizzTrack/builds/install product
+  lists. The product directory and loose-file subfolder map to `_forever_`,
+  and the client executable is `Wow.exe`.
+
 - `cascette builds ribbit-files <product> <build>` command: generates the
   simulated `versions`/`cdns` BPSV replies a wow client and cascette tooling
   expect, from the build database. Replaces the Arctium archive fetch used
@@ -69,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   boolean `requires` (build 4957 emits `"requires": true` for fragments
   without a gating condition); the boolean normalizes to the
   `{"always": ...}` criteria form.
+- Pyright no longer type-checks generated `cascette_tools/proto/*_pb2.py` files
+  (excluded, matching ruff's extend-exclude). These are protoc output and not
+  hand-maintained.
+- `.mise.toml`: Python version moved to `.python-version` (3.14); jactionlint
+  added as a mise-managed tool.
 
 ## [0.3.0] - 2026-08-01
 
