@@ -412,9 +412,9 @@ class TVFSV3Header(BaseModel):
 
     magic: bytes = Field(description="Magic bytes 'TVFS'")
     format_version: int = Field(description="Format version (1)")
-    header_size: int = Field(description="Header size (38 or 46)")
-    ekey_size: int = Field(description="EKey size (9)")
-    pkey_size: int = Field(description="PKey size (9)")
+    header_size: int = Field(description="Header size (at least 38 or 46)")
+    ekey_size: int = Field(description="EKey size (1..=16, typically 9)")
+    pkey_size: int = Field(description="PKey size (1..=16, typically 9)")
     flags: int = Field(description="Format flags")
     path_table_offset: int = Field(description="Path table offset")
     path_table_size: int = Field(description="Path table size")
@@ -649,6 +649,23 @@ class TVFSV3Parser(FormatParser[TVFSV3File]):
         ekey_size = raw[6]
         pkey_size = raw[7]
         flags = int.from_bytes(raw[8:12], "big")
+        minimum_header_size = 46 if flags & 0x02 else 38
+        if header_size < minimum_header_size:
+            raise ValueError(
+                f"Invalid TVFS v3 header size: {header_size} "
+                f"(expected at least {minimum_header_size})"
+            )
+        if header_size > len(raw):
+            raise ValueError(
+                f"TVFS v3 header size {header_size} exceeds data length {len(raw)}"
+            )
+        if not (1 <= ekey_size <= 16) or not (1 <= pkey_size <= 16):
+            raise ValueError(
+                f"Invalid TVFS v3 key sizes: ekey={ekey_size}, pkey={pkey_size} "
+                "(expected 1..=16)"
+            )
+        if flags & ~0x07:
+            logger.warning("Unknown TVFS v3 flags, ignoring", flags=hex(flags))
         path_off = int.from_bytes(raw[12:16], "big")
         path_sz = int.from_bytes(raw[16:20], "big")
         vfs_off = int.from_bytes(raw[20:24], "big")

@@ -949,6 +949,39 @@ def _build_v3_tvfs(paths: list[tuple[str, int]], cft: list[tuple[bytes, int]]) -
     return blob
 
 
+class TestTVFSV3HeaderValidation:
+    """TVFS v3 header field validation."""
+
+    def _minimal_header(
+        self, ekey_size: int = 9, pkey_size: int = 9, header_size: int = 38
+    ) -> bytes:
+        header = bytearray()
+        header += b"TVFS"
+        header += bytes([1, header_size, ekey_size, pkey_size])
+        header += (0).to_bytes(4, "big")
+        header += (38).to_bytes(4, "big") + (0).to_bytes(4, "big")
+        header += (38).to_bytes(4, "big") + (0).to_bytes(4, "big")
+        header += (38).to_bytes(4, "big") + (0).to_bytes(4, "big")
+        header += (0).to_bytes(2, "big")
+        return bytes(header)
+
+    def test_accepts_key_sizes_1_to_16(self) -> None:
+        parser = TVFSV3Parser()
+        for size in (1, 9, 16):
+            tf = parser.parse(self._minimal_header(ekey_size=size, pkey_size=size))
+            assert tf.header.ekey_size == size
+
+    def test_rejects_out_of_range_key_sizes(self) -> None:
+        with pytest.raises(ValueError, match="Invalid TVFS v3 key sizes"):
+            TVFSV3Parser().parse(self._minimal_header(ekey_size=17))
+        with pytest.raises(ValueError, match="Invalid TVFS v3 key sizes"):
+            TVFSV3Parser().parse(self._minimal_header(pkey_size=0))
+
+    def test_rejects_short_header_size(self) -> None:
+        with pytest.raises(ValueError, match="Invalid TVFS v3 header size"):
+            TVFSV3Parser().parse(self._minimal_header(header_size=37))
+
+
 class TestTVFSV3Parser:
     """Tests for the CASC v3 TVFS parser."""
 

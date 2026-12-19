@@ -698,6 +698,56 @@ class TestEKeyPaddingDetection:
         assert len(page.entries) == 1
 
 
+class TestEncodingVariableKeyPageLoads:
+    """Variable ckey_size/ekey_size page loading."""
+
+    def test_load_ckey_page_with_9_byte_keys(self) -> None:
+        header = EncodingHeader(
+            magic=b"EN",
+            version=1,
+            ckey_size=9,
+            ekey_size=9,
+            ckey_page_size_kb=1,
+            ekey_page_size_kb=1,
+            ckey_page_count=1,
+            ekey_page_count=0,
+            unknown=0,
+            espec_size=0,
+        )
+        encoding_file = EncodingFile(
+            header=header,
+            espec_table=[],
+            ckey_index=[(b"\x00" * 9, b"\x00" * 16)],
+            ekey_index=[],
+            pages_start_offset=22 + 0 + 25,
+        )
+        page_data = bytearray(1024)
+        page_data[0] = 1
+        page_data[1:6] = b"\x00\x00\x00\x04\x00"
+        page_data[6:15] = b"\x01" * 9
+        page_data[15:24] = b"\x02" * 9
+        encoding_data = (
+            b"EN\x01\x09\x09"
+            + struct.pack(">H", 1)
+            + struct.pack(">H", 1)
+            + struct.pack(">I", 1)
+            + struct.pack(">I", 0)
+            + b"\x00"
+            + struct.pack(">I", 0)
+            + b"\x00" * 25
+            + bytes(page_data)
+        )
+        parser = EncodingParser()
+        page = parser.load_ckey_page(
+            encoding_data, encoding_file, 0
+        )
+        assert len(page.entries) == 1
+        assert page.entries[0].content_key == b"\x01" * 9
+        assert page.entries[0].encoding_keys == [b"\x02" * 9]
+        seq_page = parser.load_ckey_page_sequential(encoding_data, encoding_file, 0)
+        assert seq_page.entries[0].content_key == b"\x01" * 9
+
+
 class TestEncodingModels:
     """Test encoding Pydantic models."""
 

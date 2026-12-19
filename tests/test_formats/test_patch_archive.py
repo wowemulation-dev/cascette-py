@@ -86,6 +86,44 @@ def _build_block_format_pa(
     return bytes(header + enc_section + block_table + file_data)
 
 
+def _make_minimal_pa(
+    version: int = 2,
+    file_key_size: int = 16,
+    old_key_size: int = 16,
+    patch_key_size: int = 16,
+    block_size_bits: int = 16,
+    flags: int = 0,
+    block_count: int = 1,
+) -> bytes:
+    """Build a minimal block-format PA with an empty sentinel block."""
+    header = bytearray()
+    header.extend(PA_MAGIC)
+    header.append(version)
+    header.append(file_key_size)
+    header.append(old_key_size)
+    header.append(patch_key_size)
+    header.append(block_size_bits)
+    header.extend(struct.pack(">H", block_count))
+    header.append(flags)
+    enc_size = 0
+    if flags & 0x02:
+        enc_size = file_key_size * 2 + 4 + 4 + 1
+    block_table_size = block_count * (file_key_size + 16 + 4)
+    block_offset = len(header) + enc_size + block_table_size
+    out = bytearray(header)
+    if flags & 0x02:
+        out.extend(b"\x00" * (file_key_size * 2))
+        out.extend(struct.pack(">I", 0))
+        out.extend(struct.pack(">I", 0))
+        out.append(0)
+    for _ in range(block_count):
+        out.extend(b"\x00" * file_key_size)
+        out.extend(b"\x00" * 16)
+        out.extend(struct.pack(">I", block_offset))
+    out.append(0)
+    return bytes(out)
+
+
 class TestPatchArchiveHeader:
     """Test patch archive header model."""
 
@@ -228,12 +266,8 @@ class TestPatchArchiveParser:
         header_data.append(0)  # Flags
 
         parser = PatchArchiveParser()
-        patch_archive = parser.parse(bytes(header_data))
-
-        assert patch_archive.header.magic == PA_MAGIC
-        assert patch_archive.header.version == 2
-        assert patch_archive.header.block_count == 0
-        assert len(patch_archive.entries) == 0
+        with pytest.raises(ValueError, match="Invalid PA block count"):
+            parser.parse(bytes(header_data))
 
     def test_parse_single_entry_block_format(self):
         """Test parsing patch archive with single entry in block format."""
@@ -352,17 +386,7 @@ class TestPatchArchiveParser:
 
     def test_parse_from_stream(self):
         """Test parsing from stream."""
-        header_data = bytearray()
-        header_data.extend(PA_MAGIC)
-        header_data.append(2)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.extend(struct.pack(">H", 0))
-        header_data.append(0)
-
-        stream = BytesIO(bytes(header_data))
+        stream = BytesIO(_make_minimal_pa())
 
         parser = PatchArchiveParser()
         patch_archive = parser.parse(stream)
@@ -395,7 +419,7 @@ class TestPatchArchiveParser:
         parser = PatchArchiveParser()
         binary_data = parser.build(patch_archive)
 
-        assert len(binary_data) == PA_HEADER_SIZE
+        assert len(binary_data) == PA_HEADER_SIZE + 16 + 16 + 4 + 1
         assert binary_data[:2] == PA_MAGIC
 
     def test_build_single_entry(self):
@@ -555,7 +579,7 @@ class TestUtilityFunctions:
         assert patch_archive.header.old_key_size == 16
         assert patch_archive.header.patch_key_size == 16
         assert patch_archive.header.block_size_bits == 16
-        assert patch_archive.header.block_count == 0
+        assert patch_archive.header.block_count == 1
         assert patch_archive.header.flags == 0
         assert len(patch_archive.entries) == 0
 
@@ -634,18 +658,8 @@ class TestPatchArchiveFlags:
 
     def test_plain_data_flag_accepted(self):
         """Test that plain data flag (bit 0) is accepted."""
-        header_data = bytearray()
-        header_data.extend(PA_MAGIC)
-        header_data.append(2)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.extend(struct.pack(">H", 0))
-        header_data.append(0x01)
-
         parser = PatchArchiveParser()
-        pa = parser.parse(bytes(header_data))
+        pa = parser.parse(_make_minimal_pa(flags=0x01))
         assert pa.header.flags == 0x01
         assert pa.header.is_plain_data() is True
 
@@ -654,55 +668,34 @@ class TestEdgeCases:
     """Test edge cases."""
 
     def test_parse_unusual_version(self):
-        """Test parsing with unusual but valid version."""
-        header_data = bytearray()
-        header_data.extend(PA_MAGIC)
-        header_data.append(1)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.append(16)
-        header_data.extend(struct.pack(">H", 0))
-        header_data.append(0)
-
+        """Test parsing with version 1."""
         parser = PatchArchiveParser()
-        patch_archive = parser.parse(bytes(header_data))
+        patch_archive = parser.parse(_make_minimal_pa(version=1))
 
         assert patch_archive.header.version == 1
 
     def test_parse_unusual_key_sizes(self):
-        """Test parsing with unusual key sizes."""
-        header_data = bytearray()
-        header_data.extend(PA_MAGIC)
-        header_data.append(2)
-        header_data.append(20)  # File key size
-        header_data.append(16)  # Old key size
-        header_data.append(24)  # Patch key size
-        header_data.append(16)
-        header_data.extend(struct.pack(">H", 0))
-        header_data.append(0)
-
+        """Key sizes are validated to 1..=16 bytes each."""
         parser = PatchArchiveParser()
-        patch_archive = parser.parse(bytes(header_data))
+        patch_archive = parser.parse(
+            _make_minimal_pa(
+                file_key_size=8, old_key_size=12, patch_key_size=16
+            )
+        )
+        assert patch_archive.header.file_key_size == 8
+        assert patch_archive.header.old_key_size == 12
+        assert patch_archive.header.patch_key_size == 16
 
-        assert patch_archive.header.file_key_size == 20
-        assert patch_archive.header.old_key_size == 16
-        assert patch_archive.header.patch_key_size == 24
+        bad = bytearray(_make_minimal_pa())
+        bad[3] = 17
+        with pytest.raises(ValueError, match="Invalid PA key sizes"):
+            parser.parse(bytes(bad))
 
     def test_parse_block_size_bits_boundary_values(self):
         """Test block_size_bits is validated to 12-24 per Agent.exe ParseHeader."""
 
         def make_header(block_size_bits: int) -> bytes:
-            data = bytearray()
-            data.extend(PA_MAGIC)
-            data.append(2)  # version
-            data.append(16)  # file_key_size
-            data.append(16)  # old_key_size
-            data.append(16)  # patch_key_size
-            data.append(block_size_bits)
-            data.extend(struct.pack(">H", 0))  # block_count
-            data.append(0)  # flags
-            return bytes(data)
+            return _make_minimal_pa(block_size_bits=block_size_bits)
 
         parser = PatchArchiveParser()
 
@@ -737,7 +730,7 @@ class TestPatchArchiveBuilderMethods:
         from cascette_tools.formats.patch_archive import PatchArchiveBuilder
 
         archive = PatchArchiveBuilder.create_empty()
-        assert archive.header.block_count == 0
+        assert archive.header.block_count == 1
         assert archive.entries == []
 
     def test_builder_create_with_entries(self):
@@ -757,23 +750,23 @@ class TestPatchArchiveBuilderMethods:
         assert archive.header.version == 2
         assert len(archive.entries) == 1
 
-    def test_unexpected_version_warns(self):
-        """Version not in [1, 2] logs a warning but parses successfully (line 296)."""
+    def test_unexpected_version_rejected(self):
+        """Version not in [1, 2] is rejected."""
         from cascette_tools.formats.patch_archive import PA_MAGIC, PatchArchiveParser
 
         data = bytearray()
         data.extend(PA_MAGIC)
-        data.append(3)  # version = 3 (unexpected)
+        data.append(3)  # version = 3 (unsupported)
         data.append(16)  # file_key_size
         data.append(16)  # old_key_size
         data.append(16)  # patch_key_size
         data.append(16)  # block_size_bits
-        data.extend(b"\x00\x00")  # block_count = 0
+        data.extend(b"\x00\x01")  # block_count = 1
         data.append(0)  # flags
 
         parser = PatchArchiveParser()
-        archive = parser.parse(bytes(data))
-        assert archive.header.version == 3  # parsed despite unexpected version
+        with pytest.raises(ValueError, match="Unsupported PA version"):
+            parser.parse(bytes(data))
 
     def test_build_zero_key_size_raises(self):
         """build() raises when key sizes are zero (line 463)."""

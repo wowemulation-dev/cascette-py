@@ -304,8 +304,22 @@ class PatchArchiveParser(FormatParser[PatchArchiveFile]):
         block_count = struct.unpack(">H", header_data[7:9])[0]
         flags = header_data[9]
 
-        if version not in [1, 2]:
-            logger.warning("Unexpected PA version", version=version)
+        if version not in (1, 2):
+            raise ValueError(f"Unsupported PA version: {version}")
+
+        if (
+            not (1 <= file_key_size <= 16)
+            or not (1 <= old_key_size <= 16)
+            or not (1 <= patch_key_size <= 16)
+        ):
+            raise ValueError(
+                "Invalid PA key sizes: "
+                f"file={file_key_size}, old={old_key_size}, patch={patch_key_size} "
+                "(expected 1..=16 each)"
+            )
+
+        if block_count == 0:
+            raise ValueError("Invalid PA block count: 0 (must be non-zero)")
 
         if not (12 <= block_size_bits <= 24):
             raise ValueError(
@@ -482,11 +496,19 @@ class PatchArchiveParser(FormatParser[PatchArchiveFile]):
         if header.magic != PA_MAGIC:
             raise ValueError(f"Invalid magic: {header.magic!r}")
         if (
-            header.file_key_size <= 0
-            or header.old_key_size <= 0
-            or header.patch_key_size <= 0
+            not (1 <= header.file_key_size <= 16)
+            or not (1 <= header.old_key_size <= 16)
+            or not (1 <= header.patch_key_size <= 16)
         ):
-            raise ValueError("Key sizes must be positive")
+            raise ValueError("Key sizes must be positive and at most 16")
+        if header.version not in (1, 2):
+            raise ValueError(f"Unsupported PA version: {header.version}")
+        if not (12 <= header.block_size_bits <= 24):
+            raise ValueError(
+                f"Invalid block_size_bits {header.block_size_bits}: must be 12-24"
+            )
+        if header.block_count == 0:
+            raise ValueError("Invalid PA block count: 0 (must be non-zero)")
 
         # Pack header
         result.extend(header.magic)
@@ -497,6 +519,21 @@ class PatchArchiveParser(FormatParser[PatchArchiveFile]):
         result.append(header.block_size_bits)
         result.extend(struct.pack(">H", header.block_count))
         result.append(header.flags)
+
+        # Empty archives still carry a valid non-empty block table with a
+        # sentinel byte so the parser can read them back.
+        if not obj.entries:
+            block_count = header.block_count
+            if block_count == 0:
+                raise ValueError("Invalid PA block count: 0 (must be non-zero)")
+            entry_table_size = header.file_key_size + 16 + 4
+            block_offset = PA_HEADER_SIZE + block_count * entry_table_size
+            for _ in range(block_count):
+                result.extend(b"\x00" * header.file_key_size)
+                result.extend(b"\x00" * 16)
+                result.extend(struct.pack(">I", block_offset))
+            result.append(0)
+            return bytes(result)
 
         # Build flattened entries (simplified format for tests)
         for entry in obj.entries:
@@ -586,7 +623,7 @@ def create_empty_patch_archive(
         old_key_size=key_size,
         patch_key_size=key_size,
         block_size_bits=16,
-        block_count=0,
+        block_count=1,
         flags=0,
     )
 

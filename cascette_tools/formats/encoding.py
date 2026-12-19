@@ -360,13 +360,16 @@ class EncodingParser(FormatParser[EncodingFile]):
         page_data = encoding_data[sequential_offset : sequential_offset + page_size]
 
         # Parse page entries exactly like Rust entry_v2
+        ckey_size = header.ckey_size
+        ekey_size = header.ekey_size
         entries: list[CKeyPageEntry] = []
         offset = 0
         entry_count = 0
+        min_entry_size = 1 + 5 + ckey_size
 
         while offset < len(page_data) and entry_count < max_entries:
-            # Minimum size check: key_count(1) + file_size(5) + content_key(16)
-            if offset + 22 > len(page_data):
+            # Minimum size check: key_count(1) + file_size(5) + content_key
+            if offset + min_entry_size > len(page_data):
                 break
 
             # Read key count
@@ -386,18 +389,18 @@ class EncodingParser(FormatParser[EncodingFile]):
             offset += 4
             file_size = (file_size_high << 32) | file_size_low
 
-            # Read content key (always 16 bytes)
-            if offset + 16 > len(page_data):
+            # Read content key (header ckey_size bytes)
+            if offset + ckey_size > len(page_data):
                 break
-            content_key = page_data[offset : offset + 16]
-            offset += 16
+            content_key = page_data[offset : offset + ckey_size]
+            offset += ckey_size
 
             # Read encoding keys - match Rust behavior for corrupted entries
             encoding_keys: list[bytes] = []
 
             # Check if we have enough space for ALL encoding keys
             remaining_bytes = len(page_data) - offset
-            bytes_needed = key_count * 16
+            bytes_needed = key_count * ekey_size
 
             if bytes_needed > remaining_bytes:
                 # Entry extends beyond page boundary - this matches the Rust failure case
@@ -405,7 +408,7 @@ class EncodingParser(FormatParser[EncodingFile]):
                 logger.debug(
                     "Entry extends beyond page boundary, stopping page parse",
                     page_index=page_index,
-                    offset=offset - 22,  # Start of entry
+                    offset=offset - min_entry_size,
                     key_count=key_count,
                     bytes_needed=bytes_needed,
                     bytes_available=remaining_bytes,
@@ -414,11 +417,11 @@ class EncodingParser(FormatParser[EncodingFile]):
 
             # Read all encoding keys
             for _ in range(key_count):
-                if offset + 16 > len(page_data):
+                if offset + ekey_size > len(page_data):
                     break
-                encoding_key = page_data[offset : offset + 16]
+                encoding_key = page_data[offset : offset + ekey_size]
                 encoding_keys.append(encoding_key)
-                offset += 16
+                offset += ekey_size
 
             # Only add entry if we read all expected encoding keys
             if len(encoding_keys) == key_count:
@@ -516,13 +519,16 @@ class EncodingParser(FormatParser[EncodingFile]):
         page_data = encoding_data[page_offset : page_offset + page_size]
 
         # Parse page entries
+        ckey_size = header.ckey_size
+        ekey_size = header.ekey_size
+        min_entry_size = 1 + 5 + ckey_size
         entries: list[CKeyPageEntry] = []
         offset = 0
         entry_count = 0
 
         while offset < len(page_data) and entry_count < max_entries:
-            # Minimum size check: key_count(1) + file_size(5) + content_key(16)
-            if offset + 22 > len(page_data):
+            # Minimum size check: key_count(1) + file_size(5) + content_key
+            if offset + min_entry_size > len(page_data):
                 break
 
             # Read key count
@@ -543,18 +549,18 @@ class EncodingParser(FormatParser[EncodingFile]):
             offset += 4
             file_size = (file_size_high << 32) | file_size_low
 
-            # Read content key (always 16 bytes)
-            if offset + 16 > len(page_data):
+            # Read content key (header ckey_size bytes)
+            if offset + ckey_size > len(page_data):
                 break
-            content_key = page_data[offset : offset + 16]
-            offset += 16
+            content_key = page_data[offset : offset + ckey_size]
+            offset += ckey_size
 
             # Read encoding keys - match Rust behavior for corrupted entries
             encoding_keys: list[bytes] = []
 
             # Check if we have enough space for ALL encoding keys
             remaining_bytes = len(page_data) - offset
-            bytes_needed = key_count * 16
+            bytes_needed = key_count * ekey_size
 
             if bytes_needed > remaining_bytes:
                 # Entry extends beyond page boundary - this matches the Rust failure case
@@ -562,7 +568,7 @@ class EncodingParser(FormatParser[EncodingFile]):
                 logger.debug(
                     "Entry extends beyond page boundary, stopping page parse",
                     page_index=page_index,
-                    offset=offset - 21,  # Start of entry
+                    offset=offset - min_entry_size,
                     key_count=key_count,
                     bytes_needed=bytes_needed,
                     bytes_available=remaining_bytes,
@@ -571,8 +577,8 @@ class EncodingParser(FormatParser[EncodingFile]):
 
             # We have enough space for all keys, read them all
             for _ in range(key_count):
-                ekey = page_data[offset : offset + 16]
-                offset += 16
+                ekey = page_data[offset : offset + ekey_size]
+                offset += ekey_size
                 encoding_keys.append(ekey)
 
             entries.append(
@@ -859,13 +865,13 @@ class EncodingParser(FormatParser[EncodingFile]):
             espec_data += b"\x00"  # Null terminator
             result.write(espec_data)
 
-        # Write indices
+        # Write indices (first key uses header key size)
         for first_key, checksum in obj.ckey_index:
-            result.write(first_key)
+            result.write(first_key[: header.ckey_size])
             result.write(checksum)
 
         for first_key, checksum in obj.ekey_index:
-            result.write(first_key)
+            result.write(first_key[: header.ekey_size])
             result.write(checksum)
 
         # Note: Page data would need to be rebuilt from actual page structures
