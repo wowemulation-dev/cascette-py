@@ -121,11 +121,13 @@ class TestBLTEParser:
         # Chunk info
         chunk1_compressed_size = 1 + len(chunk1_data)  # +1 for compression mode
         chunk1_decompressed_size = len(chunk1_data)
-        chunk1_checksum = b"\x01" * 16  # Dummy checksum
+        import hashlib as _hashlib
+
+        chunk1_checksum = _hashlib.md5(b"N" + chunk1_data).digest()
 
         chunk2_compressed_size = 1 + len(chunk2_data)
         chunk2_decompressed_size = len(chunk2_data)
-        chunk2_checksum = b"\x02" * 16
+        chunk2_checksum = _hashlib.md5(b"N" + chunk2_data).digest()
 
         # Build BLTE data
         blte_data = BytesIO()
@@ -292,10 +294,12 @@ class TestBLTEParser:
             chunk_count=2,
         )
 
+        import hashlib as _hashlib
+
         chunk1 = BLTEChunk(
             compressed_size=len(chunk1_data) + 1,
             decompressed_size=len(chunk1_data),
-            checksum=b"\x01" * 16,
+            checksum=_hashlib.md5(b"N" + chunk1_data).digest(),
             compression_mode=CompressionMode.NONE,
             data=chunk1_data,
         )
@@ -303,7 +307,7 @@ class TestBLTEParser:
         chunk2 = BLTEChunk(
             compressed_size=len(chunk2_data) + 1,
             decompressed_size=len(chunk2_data),
-            checksum=b"\x02" * 16,
+            checksum=_hashlib.md5(b"N" + chunk2_data).digest(),
             compression_mode=CompressionMode.NONE,
             data=chunk2_data,
         )
@@ -685,6 +689,77 @@ class TestBLTEParserErrorPaths:
             parser.parse(blte_data)
 
 
+class TestBLTEIntegrityAndFrames:
+    """Tests for BLTE header/checksum validation and BLTE frame nesting."""
+
+    def test_nested_blte_frame_decompresses(self) -> None:
+        from cascette_tools.formats.blte import BLTEBuilder
+
+        leaf = b"leaf data"
+        inner = BLTEBuilder.create_single_chunk(leaf, CompressionMode.NONE)
+        inner_bytes = BLTEParser().build(inner)
+        middle = BLTEBuilder.create_multi_chunk(
+            [(inner_bytes, CompressionMode.FRAME)]
+        )
+        outer_bytes = BLTEParser().build(middle)
+        assert BLTEParser().decode(outer_bytes) == leaf
+
+    def test_header_size_mismatch_rejected(self) -> None:
+        from cascette_tools.formats.blte import BLTEBuilder
+
+        blte = BLTEBuilder.create_multi_chunk([(b"hello", CompressionMode.NONE)])
+        raw = bytearray(BLTEParser().build(blte))
+        raw[4:8] = (41).to_bytes(4, "big")
+        with pytest.raises(ValueError, match="Invalid BLTE header size"):
+            BLTEParser().parse(bytes(raw))
+
+    def test_invalid_header_flags_rejected(self) -> None:
+        from cascette_tools.formats.blte import BLTEBuilder
+
+        blte = BLTEBuilder.create_multi_chunk([(b"hello", CompressionMode.NONE)])
+        raw = bytearray(BLTEParser().build(blte))
+        raw[8] = 0xFF
+        with pytest.raises(ValueError, match="Unknown BLTE header flags"):
+            BLTEParser().parse(bytes(raw))
+
+    def test_chunk_compressed_checksum_rejected(self) -> None:
+        from cascette_tools.formats.blte import BLTEBuilder
+
+        blte = BLTEBuilder.create_multi_chunk([(b"hello", CompressionMode.NONE)])
+        raw = bytearray(BLTEParser().build(blte))
+        raw[20] ^= 0xFF  # checksum starts at offset 12 + 8
+        with pytest.raises(ValueError, match="compressed checksum mismatch"):
+            BLTEParser().parse(bytes(raw))
+
+    def test_decompressed_size_mismatch_rejected(self) -> None:
+        from cascette_tools.formats.blte import BLTEBuilder
+
+        blte = BLTEBuilder.create_multi_chunk([(b"hello", CompressionMode.NONE)])
+        raw = bytearray(BLTEParser().build(blte))
+        raw[16:20] = (99).to_bytes(4, "big")
+        parsed = BLTEParser().parse(bytes(raw))
+        with pytest.raises(ValueError, match="decompressed size mismatch"):
+            BLTEParser().decompress(parsed)
+
+    def test_extended_decompressed_checksum_rejected(self) -> None:
+        from cascette_tools.formats.blte import BLTEBuilder
+
+        blte = BLTEBuilder.create_multi_chunk_extended(
+            [(b"hello", CompressionMode.NONE)]
+        )
+        raw = bytearray(BLTEParser().build(blte))
+        raw[36] ^= 0xFF  # extended decompressed checksum starts at 12 + 24
+        parsed = BLTEParser().parse(bytes(raw))
+        with pytest.raises(ValueError, match="decompressed checksum mismatch"):
+            BLTEParser().decompress(parsed)
+
+    def test_key_store_rejects_conflicting_duplicate(self) -> None:
+        store = TACTKeyStore()
+        assert store.add_key(b"\x01" * 8, b"\xaa" * 16) is True
+        assert store.add_key(b"\x01" * 8, b"\xbb" * 16) is False
+        assert store.get_key(b"\x01" * 8) == b"\xaa" * 16
+
+
 class TestBLTEBuilder:
     """Test BLTEBuilder class methods."""
 
@@ -973,12 +1048,16 @@ class TestBLTEParserUncoveredPaths:
             _decompress_lz4_bnl(payload)
 
     def test_lz4_rejects_bad_exponent(self):
-        """2^k must satisfy 0x400 < 2^k <= 0x10000 (k in 11..16)."""
-        for bad_k in (9, 10, 17):
+        """2^k must satisfy 0x400 <= 2^k <= 0x10000 (k in 10..16)."""
+        for bad_k in (9, 17):
             payload = _compress_lz4_bnl(b"content")
             payload = payload[:9] + bytes([bad_k]) + payload[10:]
             with pytest.raises(ValueError, match="block size"):
                 _decompress_lz4_bnl(payload)
+        for good_k in (10, 16):
+            payload = _compress_lz4_bnl(b"content")
+            payload = payload[:9] + bytes([good_k]) + payload[10:]
+            assert _decompress_lz4_bnl(payload) == b"content"
 
     def test_lz4_rejects_compressed_total_mismatch(self):
         """Header compressed total must equal the payload length minus 10."""
@@ -1052,7 +1131,7 @@ class TestBLTEParserUncoveredPaths:
         chunk = BLTEChunk(
             compressed_size=5,
             decompressed_size=4,
-            checksum=b"\x01" * 16,
+            checksum=__import__("hashlib").md5(b"Ntest").digest(),
             compression_mode=CompressionMode.NONE,
             data=b"test",
             decompressed_checksum=None,  # → should write 16 zeros
@@ -1331,7 +1410,7 @@ class TestBLTEParserUncoveredPaths:
     def test_decrypt_salsa20_wrong_key_length_raises(self):
         """_decrypt_salsa20 with non-16-byte key raises ValueError (line 400)."""
         parser = BLTEParser()
-        with pytest.raises(ValueError, match="Salsa20 key must be 16 bytes"):
+        with pytest.raises(ValueError, match="Salsa20 key must be 1..=16 bytes"):
             parser._decrypt_salsa20(
                 b"data", b"\xaa" * 32, b"\x00" * 8
             )  # 32-byte key (wrong)

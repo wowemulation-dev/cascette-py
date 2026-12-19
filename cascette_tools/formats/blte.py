@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import struct
 import zlib
 from io import BytesIO
@@ -26,7 +27,7 @@ except ImportError:
 # BLTE '4' (LZ4) stream framing, verified against the Battle.net-Setup
 # binary (Ghidra RE 2026-08-18): a 10-byte header (format 0x01, BE32
 # compressed total, BE32 decompressed total, block-size exponent k with
-# 0x400 < 2^k <= 0x10000) followed by back-to-back raw LZ4 blocks.
+# 0x400 <= 2^k <= 0x10000) followed by back-to-back raw LZ4 blocks.
 # Non-final blocks decompress to exactly 2^k bytes; matches may reference
 # the preceding 64 KiB of output. This replaces the prior single-block
 # lz4.block format (4-byte LE size prefix + one block), which matched no
@@ -83,9 +84,9 @@ def _decompress_lz4_bnl(data: bytes) -> bytes:
     if exponent >= 32:
         raise ValueError(f"block-size exponent {exponent} out of range")
     block_size = 1 << exponent
-    # RE (DecoderZ::Decode @ lz4decode.cpp:0x8e): 0x400 < 2^k <= 0x10000.
-    if block_size <= 0x400 or block_size > 0x10000:
-        raise ValueError(f"block size 0x{block_size:X} out of range (0x800..=0x10000)")
+    # RE (DecoderZ::Decode @ lz4decode.cpp:0x8e): 0x400 <= 2^k <= 0x10000.
+    if not (0x400 <= block_size <= 0x10000):
+        raise ValueError(f"block size 0x{block_size:X} out of range (0x400..=0x10000)")
 
     if decompressed_total > MAX_DECOMPRESSION_SIZE:
         raise ValueError(f"decompressed size {decompressed_total} exceeds limit")
@@ -203,6 +204,17 @@ except ImportError:
     has_crypto = False
 
 
+class _FrameAccumulator:
+    """Accumulated output for one BLTE frame level."""
+
+    def __init__(
+        self, expected_size: int | None, expected_checksum: bytes | None
+    ) -> None:
+        self.expected_size = expected_size
+        self.expected_checksum = expected_checksum
+        self.output = bytearray()
+
+
 class BLTEChunk(BaseModel):
     """BLTE chunk information."""
 
@@ -252,9 +264,23 @@ class TACTKeyStore:
     def __init__(self):
         self.keys: dict[bytes, bytes] = {}
 
-    def add_key(self, key_name: bytes, key_value: bytes) -> None:
-        """Add a TACT key to the store."""
+    def add_key(self, key_name: bytes, key_value: bytes) -> bool:
+        """Add a TACT key to the store.
+
+        Duplicate key IDs with the same value are accepted; duplicates with a
+        different value are rejected and keep the original key.
+        """
+        existing = self.keys.get(key_name)
+        if existing is not None:
+            if existing != key_value:
+                logger.warning(
+                    "duplicate_tact_key_id_different_value",
+                    key_name=key_name.hex(),
+                )
+                return False
+            return True
         self.keys[key_name] = key_value
+        return True
 
     def get_key(self, key_name: bytes) -> bytes | None:
         """Get a TACT key by name."""
@@ -330,17 +356,24 @@ class BLTEParser(FormatParser[BLTEFile]):
         header = BLTEHeader(magic=magic, header_size=header_size)
 
         if header_size > 0:
+            if header_size < 12:
+                raise ValueError(f"Invalid BLTE header size: {header_size}")
+
             # Multi-chunk file with extended header
             flags_bytes = stream.read(1)
             if len(flags_bytes) != 1:
                 raise ValueError("Incomplete flags")
             flags = flags_bytes[0]
+            if flags not in (0x0F, 0x10):
+                raise ValueError(f"Unknown BLTE header flags: 0x{flags:02X}")
 
             # Read chunk count (24-bit big-endian)
             chunk_count_bytes = stream.read(3)
             if len(chunk_count_bytes) != 3:
                 raise ValueError("Incomplete chunk count")
             chunk_count = struct.unpack(">I", b"\x00" + chunk_count_bytes)[0]
+            if chunk_count == 0:
+                raise ValueError("Invalid BLTE chunk count: 0")
 
             header.flags = flags
             header.chunk_count = chunk_count
@@ -393,6 +426,14 @@ class BLTEParser(FormatParser[BLTEFile]):
 
                 chunk_infos.append((comp_size, decomp_size, checksum, decomp_checksum))
 
+            info_size = 40 if is_extended else 24
+            expected_header_size = 12 + header.chunk_count * info_size
+            if header.header_size != expected_header_size:
+                raise ValueError(
+                    f"Invalid BLTE header size: {header.header_size} "
+                    f"(expected {expected_header_size})"
+                )
+
             # Read and parse chunks
             for comp_size, decomp_size, checksum, decomp_checksum in chunk_infos:
                 chunk_data = stream.read(comp_size)
@@ -400,6 +441,14 @@ class BLTEParser(FormatParser[BLTEFile]):
                     raise ValueError(
                         f"Incomplete chunk data: expected {comp_size}, got {len(chunk_data)}"
                     )
+
+                if checksum and checksum != b"\x00" * 16:
+                    actual_checksum = hashlib.md5(chunk_data).digest()
+                    if actual_checksum != checksum:
+                        raise ValueError(
+                            "Chunk compressed checksum mismatch: "
+                            f"expected {checksum.hex()}, got {actual_checksum.hex()}"
+                        )
 
                 chunk = self._parse_chunk(chunk_data, comp_size, decomp_size)
                 chunk.checksum = checksum
@@ -563,7 +612,24 @@ class BLTEParser(FormatParser[BLTEFile]):
             compression_mode = chunk.compression_mode
 
         # Decompress based on compression mode
-        return self._decompress_block_data(compression_mode, data)
+        result = self._decompress_block_data(compression_mode, data)
+
+        if chunk.decompressed_size > 0 and len(result) != chunk.decompressed_size:
+            raise ValueError(
+                f"Chunk decompressed size mismatch: expected "
+                f"{chunk.decompressed_size}, got {len(result)}"
+            )
+        if (
+            chunk.decompressed_checksum
+            and chunk.decompressed_checksum != b"\x00" * 16
+        ):
+            actual = hashlib.md5(result).digest()
+            if actual != chunk.decompressed_checksum:
+                raise ValueError(
+                    "Chunk decompressed checksum mismatch: expected "
+                    f"{chunk.decompressed_checksum.hex()}, got {actual.hex()}"
+                )
+        return result
 
     def _decrypt_chunk(self, chunk: BLTEChunk) -> bytes:
         """Decrypt an encrypted chunk using TACT keys."""
@@ -599,8 +665,9 @@ class BLTEParser(FormatParser[BLTEFile]):
         """
         if not has_crypto or Salsa20 is None:
             raise ValueError("Crypto support not available - install pycryptodome")
-        if len(key) != 16:
-            raise ValueError("Salsa20 key must be 16 bytes")
+        if len(key) == 0 or len(key) > 16:
+            raise ValueError("Salsa20 key must be 1..=16 bytes")
+        key = key.ljust(16, b"\x00")
 
         nonce = iv[:8].ljust(8, b"\x00")
 
@@ -615,6 +682,9 @@ class BLTEParser(FormatParser[BLTEFile]):
         """Decrypt using ARC4 stream cipher."""
         if not has_crypto or ARC4 is None:
             raise ValueError("Crypto support not available - install pycryptodome")
+        if len(key) == 0 or len(key) > 16:
+            raise ValueError("ARC4 key must be 1..=16 bytes")
+        key = key.ljust(16, b"\x00")
         # Type ignore for optional crypto dependency - cipher type is dynamic
         cipher = ARC4.new(key)  # type: ignore[attr-defined]
         return cipher.decrypt(data)  # type: ignore[no-any-return]
@@ -638,28 +708,36 @@ class BLTEParser(FormatParser[BLTEFile]):
             raise ValueError(f"Unsupported compression mode: {compression_mode}")
 
     def _decompress_frame(self, data: bytes) -> bytes:
-        """Decompress frame-compressed data (recursive compression)."""
+        """Decompress frame-compressed data.
+
+        A BLTE 'F' chunk payload is a complete inner BLTE container. Nested
+        frames are expanded iteratively with no artificial depth limit.
+        Legacy 3-byte-length frame streams are also accepted.
+        """
+        if data.startswith(self.BLTE_MAGIC):
+            return self._decompress_blte_frame_iterative(data)
+
+        # Legacy frame stream: frame_size(3 LE) + type(1) + frame_data.
         offset = 0
         result = bytearray()
 
         while offset < len(data):
-            # Read frame header (3 bytes for size, 1 for type)
             if offset + 4 > len(data):
                 break
 
-            # Frame size (24-bit little-endian)
             frame_size = int.from_bytes(data[offset : offset + 3], "little")
+            if frame_size < 1:
+                raise ValueError("Invalid frame size: 0")
             offset += 3
 
-            # Frame compression type
             frame_comp_type = data[offset : offset + 1]
             offset += 1
 
-            # Frame data
-            frame_data = data[offset : offset + frame_size - 1]  # -1 for comp type
+            if offset + frame_size - 1 > len(data):
+                raise ValueError("Truncated frame data")
+            frame_data = data[offset : offset + frame_size - 1]
             offset += frame_size - 1
 
-            # Convert to compression mode
             try:
                 frame_compression_mode = CompressionMode(frame_comp_type.decode())
             except (ValueError, UnicodeDecodeError) as e:
@@ -667,13 +745,76 @@ class BLTEParser(FormatParser[BLTEFile]):
                     f"Unknown frame compression type: {frame_comp_type}"
                 ) from e
 
-            # Decompress frame recursively
             decompressed = self._decompress_block_data(
                 frame_compression_mode, frame_data
             )
             result.extend(decompressed)
 
         return bytes(result)
+
+    def _decompress_blte_frame_iterative(self, data: bytes) -> bytes:
+        """Expand a BLTE frame payload and any nested frames iteratively."""
+        inner = self.parse(data)
+
+        # Work items are ("chunk", BLTEChunk) or ("end_frame", None).
+        work: list[tuple[str, BLTEChunk | None]] = [
+            ("chunk", chunk) for chunk in reversed(inner.chunks)
+        ]
+        accumulators: list[_FrameAccumulator] = [_FrameAccumulator(None, None)]
+
+        def finalize(accum: _FrameAccumulator) -> bytes:
+            output = bytes(accum.output)
+            if (
+                accum.expected_size is not None
+                and len(output) != accum.expected_size
+            ):
+                raise ValueError(
+                    f"Frame decompressed size mismatch: expected "
+                    f"{accum.expected_size}, got {len(output)}"
+                )
+            if (
+                accum.expected_checksum
+                and accum.expected_checksum != b"\x00" * 16
+            ):
+                actual = hashlib.md5(output).digest()
+                if actual != accum.expected_checksum:
+                    raise ValueError(
+                        "Frame decompressed checksum mismatch: expected "
+                        f"{accum.expected_checksum.hex()}, got {actual.hex()}"
+                    )
+            return output
+
+        while work:
+            kind, chunk = work.pop()
+            if kind == "chunk":
+                assert chunk is not None
+                if chunk.compression_mode == CompressionMode.FRAME:
+                    nested = self.parse(chunk.data)
+                    expected_size = (
+                        chunk.decompressed_size if chunk.decompressed_size > 0 else None
+                    )
+                    accumulators.append(
+                        _FrameAccumulator(
+                            expected_size, chunk.decompressed_checksum
+                        )
+                    )
+                    work.append(("end_frame", None))
+                    for nested_chunk in reversed(nested.chunks):
+                        work.append(("chunk", nested_chunk))
+                else:
+                    decompressed = self._decompress_chunk(chunk)
+                    buf = accumulators[-1].output
+                    if len(buf) + len(decompressed) > MAX_DECOMPRESSION_SIZE:
+                        raise ValueError("Decompressed size exceeds limit")
+                    buf.extend(decompressed)
+            else:
+                frame_output = finalize(accumulators.pop())
+                buf = accumulators[-1].output
+                if len(buf) + len(frame_output) > MAX_DECOMPRESSION_SIZE:
+                    raise ValueError("Decompressed size exceeds limit")
+                buf.extend(frame_output)
+
+        return finalize(accumulators.pop())
 
     def build(self, obj: BLTEFile) -> bytes:
         """Build BLTE binary data from file structure.
@@ -775,8 +916,6 @@ class BLTEBuilder:
         Returns:
             BLTE file object
         """
-        import hashlib
-
         # Compress data based on mode
         compressed_data: bytes = data
         if compression == CompressionMode.ZLIB:
@@ -784,11 +923,19 @@ class BLTEBuilder:
         elif compression == CompressionMode.LZ4:
             compressed_data = _compress_lz4_bnl(data)
 
+        # For Frame chunks the payload is an inner BLTE container; its
+        # decompressed size is the inner decoded output, not payload length.
+        decompressed_size = len(data)
+        if compression == CompressionMode.FRAME:
+            decompressed_size = len(BLTEParser().decode(data))
+
         # Create chunk
         chunk = BLTEChunk(
             compressed_size=len(compressed_data),
-            decompressed_size=len(data),
-            checksum=hashlib.new("md5", compressed_data).digest(),  # BLTE spec checksum
+            decompressed_size=decompressed_size,
+            checksum=hashlib.new(
+                "md5", compression.encode() + compressed_data
+            ).digest(),  # BLTE spec checksum
             compression_mode=compression,
             data=compressed_data,
         )
@@ -826,11 +973,15 @@ class BLTEBuilder:
             elif compression == CompressionMode.LZ4:
                 compressed_data = _compress_lz4_bnl(data)
 
+            decompressed_size = len(data)
+            if compression == CompressionMode.FRAME:
+                decompressed_size = len(BLTEParser().decode(data))
+
             # Create chunk
             # compressed_size includes the 1-byte mode prefix written by build()
             chunk = BLTEChunk(
                 compressed_size=len(compressed_data) + 1,
-                decompressed_size=len(data),
+                decompressed_size=decompressed_size,
                 checksum=hashlib.new(
                     "md5", compression.encode() + compressed_data
                 ).digest(),  # BLTE spec checksum
@@ -878,15 +1029,20 @@ class BLTEBuilder:
             elif compression == CompressionMode.LZ4:
                 compressed_data = _compress_lz4_bnl(data)
 
+            decompressed_payload = data
+            if compression == CompressionMode.FRAME:
+                decompressed_payload = BLTEParser().decode(data)
             # Create chunk with both checksums
             # compressed_size includes the 1-byte mode prefix written by build()
             chunk = BLTEChunk(
                 compressed_size=len(compressed_data) + 1,
-                decompressed_size=len(data),
+                decompressed_size=len(decompressed_payload),
                 checksum=hashlib.new(
                     "md5", compression.encode() + compressed_data
                 ).digest(),  # BLTE spec checksum
-                decompressed_checksum=hashlib.new("md5", data).digest(),
+                decompressed_checksum=hashlib.new(
+                    "md5", decompressed_payload
+                ).digest(),
                 compression_mode=compression,
                 data=compressed_data,
             )
