@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced `jactionlint` with `arbitre` (upstream rename, v3) for
+  GitHub Actions workflow linting; `.mise.toml` now declares `arbitre`.
+
+### Fixed
+
+- Local index parsing validates header, sorted-section, and update-entry
+  hashes, reads 512-byte update pages with 21 entries each and a minimum
+  `0x7800` update section, accepts legacy update status values, and keeps
+  the loaded segment size through save and resume
+- Local storage validates archive local-header checksums before reading
+  content
+- BLTE parsing validates header size, flags, chunk checksums, and decompressed
+  sizes; nested frame chunks expand iteratively; LZ4 block size accepts
+  `0x400`
+- BPSV parsing accepts leading comments, sequence metadata variants, and
+  legacy typed `##seqn!DEC:4` headers
+- Encoding, TVFS, and patch archive parsers validate key sizes, header sizes,
+  and non-zero block counts and use header key lengths when reading pages
+- TACT key import validates key ID and value lengths and skips duplicate IDs
+  with different values; the BLTE key store rejects conflicting duplicates
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
