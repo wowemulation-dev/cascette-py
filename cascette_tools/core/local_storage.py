@@ -178,6 +178,13 @@ class LocalFileHeader:
             result[i] = accum[j] ^ mask[j]
         return int.from_bytes(bytes(result), "little")
 
+    def validate_checksums(self, base_offset: int) -> bool:
+        """Validate both checksum fields against the header contents."""
+        raw = self.to_bytes()
+        expected_a = self.compute_checksum_a(raw)
+        expected_b = self.compute_checksum_b(raw, base_offset)
+        return self.checksum_a == expected_a and self.checksum_b == expected_b
+
 
 def generate_segment_key(
     path_hash: bytes, segment_count: int, target_bucket: int
@@ -377,12 +384,16 @@ class UpdateEntry:
 # Update section constants (V7 idx, matching cascette-rs and the 1.13.2
 # reference installation):
 # - Update section starts at a 4KB-aligned boundary after the sorted section.
-# - Reference files are exactly IDX_FILE_SIZE bytes; the update section
-#   fills the remainder.
-UPDATE_PAGE_SIZE = 0x1000  # 4KB pages
+# - Update pages are 0x200 bytes with 21 entries of 24 bytes (8 bytes pad).
+# - Minimum update section size is 0x7800 bytes (60 pages).
+# - Reference 1.13.2 files are IDX_FILE_SIZE bytes; the update section fills
+#   the remainder. Larger sorted sections grow the file to the next 64 KB
+#   boundary so the minimum update area is always present.
+UPDATE_PAGE_SIZE = 0x200  # 512-byte pages
+UPDATE_ENTRIES_PER_PAGE = 21
 UPDATE_SECTION_ALIGNMENT = 0x1000  # 4KB alignment after sorted section
-UPDATE_SECTION_MIN_SIZE = 12 * UPDATE_PAGE_SIZE  # 0xC000 = 48 KB
-IDX_FILE_SIZE = 0x30000  # Reference idx files are exactly 192 KB
+UPDATE_SECTION_MIN_SIZE = 0x7800  # 60 pages
+IDX_FILE_SIZE = 0x30000  # Reference 1.13.2 idx files are 192 KB
 
 
 @dataclass
@@ -509,12 +520,12 @@ def parse_local_idx_file(data: bytes) -> LocalIndexFileInfo:
 
     V7 file layout:
       0x00: Guarded block header (8 bytes) — header block
-      0x08: File header (16 bytes)
-      0x18: Padding (8 bytes, zeros) — align to 0x20
-      0x20: Guarded block header (8 bytes) — sorted section block
-      0x28: Sorted entries (N * 18 bytes)
+      0x08: File header (16 bytes, H bytes total header payload)
+      pad:  zero padding to the 16-byte aligned entry block
+      entry_block: Guarded block header (8 bytes) — sorted section block
+      entries: sorted entries (N * 18 bytes for V7)
       Pad to 4KB-aligned boundary after the sorted section
-      aligned: Update section (24-byte entries in 4KB pages)
+      aligned: Update section (512-byte pages, up to 21 entries each)
 
     Args:
         data: Raw .idx file bytes
@@ -532,37 +543,77 @@ def parse_local_idx_file(data: bytes) -> LocalIndexFileInfo:
     header_block_size = struct.unpack("<I", data[0:4])[0]
     header_block_hash = struct.unpack("<I", data[4:8])[0]
 
+    if header_block_size < 16:
+        raise ValueError(
+            f"Invalid local idx header block size: {header_block_size} < 16"
+        )
+    if len(data) < 8 + header_block_size:
+        raise ValueError(
+            f"Truncated local idx header: need {8 + header_block_size}, have {len(data)}"
+        )
+
     # Validate header hash
     header_data = data[8 : 8 + header_block_size]
     actual_header_hash = hashlittle(header_data, 0)
     if actual_header_hash != header_block_hash:
-        logger.warning(
-            "Header block hash mismatch",
-            expected=f"{header_block_hash:#010x}",
-            actual=f"{actual_header_hash:#010x}",
+        raise ValueError(
+            f"Header block hash mismatch: expected {header_block_hash:#010x}, "
+            f"actual {actual_header_hash:#010x}"
         )
 
-    # Parse IndexHeaderV2 (16 bytes starting at offset 8)
+    # Parse IndexHeaderV2 (first 16 bytes of the guarded header payload)
     version = struct.unpack("<H", data[8:10])[0]
     bucket = data[10]
-    # extra_bytes = data[11]  # unused
+    extra_bytes = data[11]
     encoded_size_length = data[12]
     storage_offset_length = data[13]
     ekey_length = data[14]
     file_offset_bits = data[15]
     segment_size = struct.unpack("<Q", data[16:24])[0]
 
-    if version not in (7, 8):
+    if bucket > 0x0F:
+        raise ValueError(f"Invalid bucket index in header: {bucket:#04x}")
+    if extra_bytes != 0:
+        logger.warning("Unknown local idx flags", flags=f"{extra_bytes:#04x}")
+    if version < 7:
+        raise ValueError(f"Unsupported local index version: {version}")
+    if version == 7:
+        if (
+            encoded_size_length != 4
+            or storage_offset_length != 5
+            or ekey_length != 9
+        ):
+            raise ValueError(
+                "Invalid V7 header field sizes: "
+                f"size={encoded_size_length}, location={storage_offset_length}, "
+                f"ekey={ekey_length} (expected 4/5/9)"
+            )
+    elif version == 8:
+        # KMT v8 uses 16-byte EKeys and 64-bit storage offsets.
+        if encoded_size_length != 4 or ekey_length not in (9, 16):
+            raise ValueError(
+                "Invalid V8 header field sizes: "
+                f"size={encoded_size_length}, ekey={ekey_length}"
+            )
+        if storage_offset_length not in (5, 8):
+            raise ValueError(
+                f"Invalid V8 storage offset length: {storage_offset_length}"
+            )
+    else:
         logger.warning(f"Unexpected index version: {version} (expected 7 or 8)")
-
-    if ekey_length not in (9, 16):
-        raise ValueError(f"Invalid key size: {ekey_length}")
+    if segment_size == 0:
+        raise ValueError("Invalid local idx segment size: 0")
 
     # Entry size: key + location + size
     entry_size = ekey_length + storage_offset_length + encoded_size_length
 
-    # Entry block starts at offset 0x20 (after header block + padding)
-    entry_block_offset = 0x20
+    # Entry block starts at the 16-byte aligned offset after the header block:
+    # entryBlock = (H + 0x17) & ~0xF
+    entry_block_offset = (header_block_size + 0x17) & ~0x0F
+    if entry_block_offset + 8 > len(data):
+        raise ValueError(
+            f"Truncated local idx entry block at offset {entry_block_offset:#x}"
+        )
 
     # Parse entry block guarded header (8 bytes)
     entry_block_size = struct.unpack(
@@ -572,43 +623,67 @@ def parse_local_idx_file(data: bytes) -> LocalIndexFileInfo:
         "<I", data[entry_block_offset + 4 : entry_block_offset + 8]
     )[0]
 
-    # Entry data starts at offset 0x28
+    # Entry data starts after the guarded header
     entry_data_start = entry_block_offset + 8
+    if entry_data_start + entry_block_size > len(data):
+        raise ValueError(
+            f"Truncated local idx sorted entries: need "
+            f"{entry_data_start + entry_block_size}, have {len(data)}"
+        )
     entry_data = data[entry_data_start : entry_data_start + entry_block_size]
 
-    # Validate sorted section hash using iterative hashlittle2
-    pc, pb = 0, 0
-    offset = 0
-    while offset + entry_size <= len(entry_data):
-        chunk = entry_data[offset : offset + entry_size]
-        pc, pb = hashlittle2(chunk, pc, pb)
-        offset += entry_size
-    if pc != entry_block_hash:
-        logger.warning(
-            "Entry block hash mismatch",
-            expected=f"{entry_block_hash:#010x}",
-            actual=f"{pc:#010x}",
+    # Validate sorted section hash. Accept all documented writer variants:
+    # 1. incremental hashlittle2 per entry (Agent.exe, compare pc)
+    # 2. iterative hashlittle per entry (blizzget)
+    # 3. single hashlittle over the whole sorted block
+    if entry_data:
+        chunks = [
+            entry_data[offset : offset + entry_size]
+            for offset in range(0, len(entry_data) - entry_size + 1, entry_size)
+        ]
+        pc, pb = 0, 0
+        for chunk in chunks:
+            pc, pb = hashlittle2(chunk, pc, pb)
+        alt_hash = 0
+        for chunk in chunks:
+            alt_hash = hashlittle(chunk, alt_hash)
+        whole_hash = hashlittle(entry_data, 0)
+        if entry_block_hash not in (pc, alt_hash, whole_hash):
+            raise ValueError(
+                f"Entry block hash mismatch: expected {entry_block_hash:#010x}, "
+                f"actual {pc:#010x}"
+            )
+    elif entry_block_hash not in (0, hashlittle(b"", 0)):
+        raise ValueError(
+            f"Entry block hash mismatch for empty section: {entry_block_hash:#010x}"
         )
 
     # Parse sorted entries
     entries: list[LocalIndexEntry] = []
     offset = 0
 
-    while offset + entry_size <= len(entry_data):
-        entry_bytes = entry_data[offset : offset + entry_size]
+    if entry_size == 18:
+        while offset + entry_size <= len(entry_data):
+            entry_bytes = entry_data[offset : offset + entry_size]
 
-        # Skip empty entries (all zeros in key)
-        if entry_bytes[:ekey_length] == b"\x00" * ekey_length:
+            # Skip empty entries (all zeros in key)
+            if entry_bytes[:ekey_length] == b"\x00" * ekey_length:
+                offset += entry_size
+                continue
+
+            try:
+                entry = LocalIndexEntry.from_bytes(entry_bytes)
+                entries.append(entry)
+            except ValueError:
+                pass
+
             offset += entry_size
-            continue
-
-        try:
-            entry = LocalIndexEntry.from_bytes(entry_bytes)
-            entries.append(entry)
-        except ValueError:
-            pass
-
-        offset += entry_size
+    elif entry_data:
+        logger.warning(
+            "Unsupported local index entry size for sorted parse",
+            entry_size=entry_size,
+            version=version,
+        )
 
     # Parse update section (4KB-aligned after the sorted section).
     update_entries: list[UpdateEntry] = []
@@ -618,32 +693,41 @@ def parse_local_idx_file(data: bytes) -> LocalIndexFileInfo:
     )
     if len(data) > update_section_offset:
         update_data = data[update_section_offset:]
-        uoffset = 0
+        if len(update_data) < UPDATE_SECTION_MIN_SIZE:
+            raise ValueError(
+                f"Truncated update section: {len(update_data)} bytes "
+                f"(need at least {UPDATE_SECTION_MIN_SIZE})"
+            )
 
-        while uoffset + 24 <= len(update_data):
-            entry_bytes = update_data[uoffset : uoffset + 24]
-
-            # Skip empty entries (zero hash guard means unused slot)
-            if entry_bytes[:4] == b"\x00\x00\x00\x00":
-                uoffset += 24
-                continue
-
-            try:
-                uentry = UpdateEntry.from_bytes(entry_bytes)
-                # Validate hash guard
+        page_offset = 0
+        stop = False
+        while (
+            not stop and page_offset + UPDATE_PAGE_SIZE <= len(update_data)
+        ):
+            page = update_data[page_offset : page_offset + UPDATE_PAGE_SIZE]
+            # Empty page: first hash guard is zero
+            if page[0:4] == b"\x00\x00\x00\x00":
+                break
+            for slot in range(UPDATE_ENTRIES_PER_PAGE):
+                slot_offset = slot * 24
+                entry_bytes = page[slot_offset : slot_offset + 24]
+                if entry_bytes[0:4] == b"\x00\x00\x00\x00":
+                    stop = True
+                    break
+                try:
+                    uentry = UpdateEntry.from_bytes(entry_bytes)
+                except ValueError:
+                    stop = True
+                    break
                 payload = entry_bytes[4:23]
                 expected_guard = hashlittle(payload, 0) | 0x80000000
                 if uentry.hash_guard != expected_guard:
-                    logger.warning(
-                        "Update entry hash guard mismatch",
-                        expected=f"{expected_guard:#010x}",
-                        actual=f"{uentry.hash_guard:#010x}",
+                    raise ValueError(
+                        f"Update entry hash guard mismatch: expected "
+                        f"{expected_guard:#010x}, actual {uentry.hash_guard:#010x}"
                     )
                 update_entries.append(uentry)
-            except ValueError:
-                pass
-
-            uoffset += 24
+            page_offset += UPDATE_PAGE_SIZE
 
     return LocalIndexFileInfo(
         version=version,
@@ -769,6 +853,7 @@ class LocalStorage:
 
         max_end_offset = 0
         max_end_archive = 0
+        loaded_segment_size: int | None = None
         for idx_file in self.data_path.glob("*.idx"):
             match = idx_pattern.match(idx_file.name)
             if not match:
@@ -779,6 +864,8 @@ class LocalStorage:
             except Exception as e:
                 logger.warning(f"Failed to parse {idx_file.name}: {e}")
                 continue
+            if loaded_segment_size is None and info.segment_size:
+                loaded_segment_size = info.segment_size
             existing = {e.key for e in self.bucket_entries[bucket]}
             for entry in info.entries:
                 if entry.key not in existing:
@@ -791,6 +878,9 @@ class LocalStorage:
             logger.debug(
                 f"Loaded {len(info.entries)} entries from {idx_file.name} (bucket {bucket:02x})"
             )
+
+        if loaded_segment_size is not None:
+            self.kmt_segment_size = loaded_segment_size
 
         if max_end_offset > 0:
             self.current_archive_id = max_end_archive
@@ -1034,12 +1124,13 @@ class LocalStorage:
         update_start = (sorted_section_end + UPDATE_SECTION_ALIGNMENT - 1) & ~(
             UPDATE_SECTION_ALIGNMENT - 1
         )
-        # The reference install pads every idx file to IDX_FILE_SIZE
-        # (0x30000); the update section is the remainder after the aligned
-        # sorted section. Bucket files with ~8200 entries have 11-12 pages.
-        update_size = IDX_FILE_SIZE - update_start
-        if update_size < 0:
-            update_size = 0
+        # Reference 1.13.2 files are IDX_FILE_SIZE bytes; larger sorted
+        # sections grow the file to the next 64 KB boundary while always
+        # keeping at least UPDATE_SECTION_MIN_SIZE bytes of update area.
+        min_size = update_start + UPDATE_SECTION_MIN_SIZE
+        rounded_size = (min_size + 0xFFFF) & ~0xFFFF
+        target_size = max(IDX_FILE_SIZE, rounded_size)
+        update_size = target_size - update_start
 
         try:
             with open(path, "wb") as f:
@@ -1107,15 +1198,27 @@ class LocalStorage:
             logger.warning(f"Index file too small for update section: {idx_path}")
             return
 
-        # Scan for first empty 24-byte slot
-        pos = update_offset
-        while pos + 24 <= len(file_data):
-            if file_data[pos : pos + 4] == b"\x00\x00\x00\x00":
+        # Find the first empty slot inside a 512-byte update page
+        # (21 entries per page, 8 bytes trailing padding).
+        pos: int | None = None
+        page_start = update_offset
+        while page_start + UPDATE_PAGE_SIZE <= len(file_data):
+            for slot in range(UPDATE_ENTRIES_PER_PAGE):
+                slot_pos = page_start + slot * 24
+                if file_data[slot_pos : slot_pos + 4] == b"\x00\x00\x00\x00":
+                    pos = slot_pos
+                    break
+            if pos is not None:
                 break
-            pos += 24
-        else:
-            # No empty slot found; extend the file
-            pos = len(file_data)
+            page_start += UPDATE_PAGE_SIZE
+        if pos is None:
+            # No free slot in existing pages; append a new page.
+            pos = page_start
+            with open(idx_path, "ab") as f:
+                gap = pos - len(file_data)
+                if gap > 0:
+                    f.write(b"\x00" * gap)
+                f.write(b"\x00" * UPDATE_PAGE_SIZE)
 
         # Write the update entry at the found position
         try:
@@ -1215,6 +1318,14 @@ class LocalStorage:
             len(data) >= LOCAL_HEADER_SIZE + 4
             and data[LOCAL_HEADER_SIZE : LOCAL_HEADER_SIZE + 4] == b"BLTE"
         ):
+            header = LocalFileHeader.from_bytes(data[:LOCAL_HEADER_SIZE])
+            global_offset = entry.archive_id * (1 << 30) + entry.archive_offset
+            if not header.validate_checksums(global_offset):
+                raise IntegrityError(
+                    f"Local header checksum mismatch at archive "
+                    f"{entry.archive_id} offset {entry.archive_offset:#x}",
+                    key_hex=entry.key.hex(),
+                )
             return data[LOCAL_HEADER_SIZE:]
         return data
 

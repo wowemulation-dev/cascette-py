@@ -550,6 +550,91 @@ class TestInsertEntry:
         assert len(info.update_entries) == 3
 
 
+class TestUpdatePagesAndValidation:
+    """Tests for 512-byte update pages, hash validation, and local headers."""
+
+    def test_insert_spans_512_byte_pages(self, tmp_path: pytest.TempPathFactory) -> None:
+        """22 update entries span two 512-byte pages with 21 slots each."""
+        from cascette_tools.core.local_storage import UPDATE_PAGE_SIZE
+
+        assert UPDATE_PAGE_SIZE == 0x200
+        storage = LocalStorage(tmp_path)  # type: ignore[arg-type]
+        storage.initialize()
+        idx_path = storage.data_path / "0000000001.idx"
+        storage._write_index_file(idx_path, 0, [])
+        for i in range(22):
+            entry = LocalIndexEntry(
+                key=bytes([i + 1]) + b"\x00" * 8,
+                archive_id=0,
+                archive_offset=i * 100,
+                size=100,
+            )
+            storage.insert_entry(0, entry, status=0)
+
+        info = parse_local_idx_file(idx_path.read_bytes())
+        assert len(info.update_entries) == 22
+        assert [e.key[0] for e in info.update_entries] == list(range(1, 23))
+
+    def test_corrupt_update_hash_guard_rejected(
+        self, tmp_path: pytest.TempPathFactory
+    ) -> None:
+        storage = LocalStorage(tmp_path)  # type: ignore[arg-type]
+        storage.initialize()
+        idx_path = storage.data_path / "0000000001.idx"
+        storage._write_index_file(idx_path, 0, [])
+        entry = LocalIndexEntry(
+            key=b"\x11" * 9, archive_id=1, archive_offset=0x100, size=64
+        )
+        storage.insert_entry(0, entry, status=0)
+        data = bytearray(idx_path.read_bytes())
+        entry_block_size = struct.unpack("<I", data[0x20:0x24])[0]
+        update_offset = (0x28 + entry_block_size + 0xFFF) & ~0xFFF
+        data[update_offset + 4] ^= 0xFF
+        idx_path.write_bytes(bytes(data))
+        with pytest.raises(ValueError, match="hash guard mismatch"):
+            parse_local_idx_file(bytes(data))
+
+    def test_read_content_validates_local_header_checksums(
+        self, tmp_path: pytest.TempPathFactory
+    ) -> None:
+        from cascette_tools.core.integrity import IntegrityError
+
+        storage = LocalStorage(tmp_path)  # type: ignore[arg-type]
+        storage.initialize()
+        from cascette_tools.core.types import CompressionMode
+        from cascette_tools.formats.blte import BLTEBuilder, BLTEParser
+
+        ekey = b"\xab" * 16
+        blte_bytes = BLTEParser().build(
+            BLTEBuilder.create_single_chunk(b"hello world", CompressionMode.NONE)
+        )
+        entry = storage.write_content(ekey, blte_bytes)
+        assert storage.read_content(entry) == blte_bytes
+        data_path = storage.data_path / "data.000"
+        raw = bytearray(data_path.read_bytes())
+        raw[entry.archive_offset + 0x16] ^= 0xFF
+        data_path.write_bytes(bytes(raw))
+        with pytest.raises(IntegrityError, match="Local header checksum mismatch"):
+            storage.read_content(entry)
+
+    def test_resume_preserves_loaded_segment_size(
+        self, tmp_path: pytest.TempPathFactory
+    ) -> None:
+        storage = LocalStorage(tmp_path, kmt_segment_size=0x4000000000)  # type: ignore[arg-type]
+        storage.initialize()
+        storage.write_content(b"\xab" * 16, b"legacy")
+        storage.flush_indices()
+        idx_path = next(storage.data_path.glob("*.idx"))
+        assert struct.unpack("<Q", idx_path.read_bytes()[0x10:0x18])[0] == 0x4000000000
+
+        resumed = LocalStorage(tmp_path)  # type: ignore[arg-type]
+        resumed.initialize()
+        resumed.load_existing_entries()
+        assert resumed.kmt_segment_size == 0x4000000000
+        resumed.flush_indices()
+        assert struct.unpack("<Q", idx_path.read_bytes()[0x10:0x18])[0] == 0x4000000000
+
+
 class TestKmtV8Format:
     """Tests for KMT v8 format awareness.
 
