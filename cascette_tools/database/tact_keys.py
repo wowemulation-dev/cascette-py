@@ -17,6 +17,32 @@ from cascette_tools.core.config import AppConfig
 logger = structlog.get_logger()
 
 
+def _is_valid_tact_hex(value: str, min_bytes: int, max_bytes: int) -> bool:
+    """Validate an even-length hex string within a byte length range."""
+    text = value.strip()
+    if len(text) < min_bytes * 2 or len(text) > max_bytes * 2:
+        return False
+    if len(text) % 2 != 0:
+        return False
+    try:
+        bytes.fromhex(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _parse_tact_key_fields(key_name: str, key_value: str) -> tuple[bytes, bytes] | None:
+    """Validate and decode a TACT key ID (4-16 bytes) and value (1-16 bytes)."""
+    if not _is_valid_tact_hex(key_name, 4, 16):
+        return None
+    if not _is_valid_tact_hex(key_value, 1, 16):
+        return None
+    try:
+        return bytes.fromhex(key_name), bytes.fromhex(key_value)
+    except ValueError:
+        return None
+
+
 class TACTKey(BaseModel):
     """TACT encryption key entry."""
 
@@ -244,18 +270,38 @@ class TACTKeyManager:
             response.raise_for_status()
 
             keys: list[TACTKey] = []
+            seen: dict[str, str] = {}
             for line in response.text.strip().split("\n"):
                 # Skip comments and empty lines
-                if not line or line.startswith("#"):
+                stripped = line.strip()
+                if (
+                    not stripped
+                    or stripped.startswith("#")
+                    or stripped.startswith("//")
+                ):
                     continue
 
                 # Format: "keyname keyvalue" (space-separated hex strings)
-                parts = line.split()
+                parts = stripped.split()
                 if len(parts) < 2:
                     continue
 
                 key_name = parts[0].strip().upper()
                 key_value = parts[1].strip().upper()
+                if _parse_tact_key_fields(key_name, key_value) is None:
+                    logger.warning(
+                        "invalid_tact_key_line", key_name=key_name
+                    )
+                    continue
+                existing = seen.get(key_name)
+                if existing is not None:
+                    if existing != key_value:
+                        logger.warning(
+                            "duplicate_tact_key_id_different_value",
+                            key_name=key_name,
+                        )
+                    continue
+                seen[key_name] = key_value
 
                 key = TACTKey(
                     key_name=key_name,
@@ -307,16 +353,29 @@ class TACTKeyManager:
         if not keys:
             return 0
 
-        rows = [
-            (
-                key.key_name.upper(),
-                key.key_value.upper(),
-                key.description,
-                key.product_family,
-                int(key.verified),
+        rows = []
+        seen: dict[str, str] = {}
+        for key in keys:
+            key_name = key.key_name.upper()
+            key_value = key.key_value.upper()
+            existing = seen.get(key_name)
+            if existing is not None:
+                if existing != key_value:
+                    logger.warning(
+                        "duplicate_tact_key_id_different_value",
+                        key_name=key_name,
+                    )
+                continue
+            seen[key_name] = key_value
+            rows.append(
+                (
+                    key_name,
+                    key_value,
+                    key.description,
+                    key.product_family,
+                    int(key.verified),
+                )
             )
-            for key in keys
-        ]
 
         try:
             with self.conn:
@@ -439,12 +498,19 @@ def create_blte_key_store(
 
     key_store: dict[bytes, bytes] = {}
     for key in keys:
-        try:
-            # Convert hex strings to bytes
-            key_name_bytes = bytes.fromhex(key.key_name)
-            key_value_bytes = bytes.fromhex(key.key_value)
-            key_store[key_name_bytes] = key_value_bytes
-        except ValueError as e:
-            logger.warning("invalid_tact_key", key_name=key.key_name, error=str(e))
+        parsed = _parse_tact_key_fields(key.key_name, key.key_value)
+        if parsed is None:
+            logger.warning("invalid_tact_key", key_name=key.key_name)
+            continue
+        key_name_bytes, key_value_bytes = parsed
+        existing = key_store.get(key_name_bytes)
+        if existing is not None:
+            if existing != key_value_bytes:
+                logger.warning(
+                    "duplicate_tact_key_id_different_value",
+                    key_name=key.key_name,
+                )
+            continue
+        key_store[key_name_bytes] = key_value_bytes
 
     return key_store

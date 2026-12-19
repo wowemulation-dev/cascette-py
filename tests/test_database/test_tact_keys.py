@@ -21,9 +21,9 @@ class TestTACTKey:
     def test_tact_key_basic_fields(self):
         """Test TACTKey with basic required fields."""
         key = TACTKey(
-            key_name="ABCD1234EFGH5678", key_value="1234567890ABCDEF1234567890ABCDEF"
+            key_name="ABCD1234EF125678", key_value="1234567890ABCDEF1234567890ABCDEF"
         )
-        assert key.key_name == "ABCD1234EFGH5678"
+        assert key.key_name == "ABCD1234EF125678"
         assert key.key_value == "1234567890ABCDEF1234567890ABCDEF"
         assert key.description is None
         assert key.product_family == "wow"  # Default
@@ -32,7 +32,7 @@ class TestTACTKey:
     def test_tact_key_all_fields(self):
         """Test TACTKey with all fields populated."""
         key = TACTKey(
-            key_name="ABCD1234EFGH5678",
+            key_name="ABCD1234EF125678",
             key_value="1234567890ABCDEF1234567890ABCDEF",
             description="Test encryption key",
             product_family="battlenet",
@@ -68,9 +68,9 @@ class TestTACTKeyManager:
 # Format: keyname keyvalue
 # Comments start with #
 
-ABCD1234EFGH5678 1234567890ABCDEF1234567890ABCDEF
-FEDC9876BA54321 FEDCBA0987654321FEDCBA0987654321
-1111222233334444 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+ABCD1234EF125678 1234567890ABCDEF1234567890ABCDEF
+FEDC9876BA543210 FEDCBA0987654321FEDCBA0987654321
+1111222233334444 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 # This is a comment line and should be ignored
 
 # Empty lines above should also be ignored
@@ -123,7 +123,7 @@ FEDC9876BA54321 FEDCBA0987654321FEDCBA0987654321
     def test_add_and_get_key_string(self, key_manager):
         """Test adding and retrieving a key with string key name."""
         tact_key = TACTKey(
-            key_name="ABCD1234EFGH5678",
+            key_name="ABCD1234EF125678",
             key_value="1234567890ABCDEF1234567890ABCDEF",
             description="Test key",
             verified=True,
@@ -134,9 +134,9 @@ FEDC9876BA54321 FEDCBA0987654321FEDCBA0987654321
         assert result is True
 
         # Retrieve key
-        retrieved = key_manager.get_key("ABCD1234EFGH5678")
+        retrieved = key_manager.get_key("ABCD1234EF125678")
         assert retrieved is not None
-        assert retrieved.key_name == "ABCD1234EFGH5678"
+        assert retrieved.key_name == "ABCD1234EF125678"
         assert retrieved.key_value == "1234567890ABCDEF1234567890ABCDEF"
         assert retrieved.description == "Test key"
         assert retrieved.verified is True
@@ -273,7 +273,7 @@ FEDC9876BA54321 FEDCBA0987654321FEDCBA0987654321
         assert len(keys) == 4
 
         # Verify first key
-        assert keys[0].key_name == "ABCD1234EFGH5678"
+        assert keys[0].key_name == "ABCD1234EF125678"
         assert keys[0].key_value == "1234567890ABCDEF1234567890ABCDEF"
         assert keys[0].description is None
         assert keys[0].product_family == "wow"
@@ -543,6 +543,35 @@ FEDC9876BA54321 FEDCBA0987654321FEDCBA0987654321
     def test_cache_lifetime_constant(self):
         """Test that cache lifetime is 24 hours."""
         assert TACTKeyManager.CACHE_LIFETIME == timedelta(hours=24)
+
+
+class TestTactKeyParsingValidation:
+    """Validation and duplicate handling for fetched TACT keys."""
+
+    @patch("cascette_tools.database.tact_keys.httpx.Client")
+    def test_fetch_skips_invalid_and_conflicting_duplicates(
+        self, mock_client_class, tmp_path
+    ) -> None:
+        config = AppConfig()
+        config.data_dir = tmp_path / "test_data"
+        config.data_dir.mkdir(parents=True, exist_ok=True)
+        with TACTKeyManager(config) as manager:
+            mock_client = Mock()
+            mock_response = Mock()
+            mock_response.text = (
+                "// comment line\n"
+                "nothex!! AABB\n"
+                "ABCD1234EF125678 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+                "ABCD1234EF125678 BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\n"
+                "abcd1234ef125678 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+            )
+            mock_response.raise_for_status.return_value = None
+            mock_client.get.return_value = mock_response
+            mock_client_class.return_value = mock_client
+
+            keys = manager.fetch_wowdev_keys(force_refresh=True)
+            assert len(keys) == 1
+            assert keys[0].key_value == "A" * 32
 
 
 class TestCreateBlteKeyStore:
