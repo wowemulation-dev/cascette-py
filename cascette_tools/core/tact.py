@@ -24,21 +24,66 @@ class BPSVParser:
 
     _SEQN_PREFIX = "## seqn = "
 
+    @staticmethod
+    def _is_legacy_typed_header(line: str) -> bool:
+        """Whether a line is a legacy typed ``##seqn!DEC:4`` schema header."""
+        return line.lower().startswith("##seqn!")
+
+    @staticmethod
+    def _parse_seqn_line(line: str) -> int | None:
+        """Parse a ``## seqn`` metadata line with common separators."""
+        stripped = line.strip()
+        if stripped.startswith("## seqn"):
+            rest = stripped[len("## seqn") :]
+        elif stripped.startswith("##seqn") and not stripped.lower().startswith(
+            "##seqn!"
+        ):
+            rest = stripped[len("##seqn") :]
+        else:
+            return None
+        rest = rest.strip()
+        if not rest:
+            return None
+        for sep in ("=", ":"):
+            if rest.startswith(sep):
+                rest = rest[1:].strip()
+                break
+        try:
+            return int(rest.strip())
+        except ValueError:
+            return None
+
     def extract_sequence_number(self, manifest: str) -> int | None:
         """Extract the Ribbit sequence number from a BPSV document.
 
-        Agent.exe looks for the literal prefix '## seqn = ' at 0x8fd00c,
-        followed by a decimal integer. Used for CDN manifest cache validation.
+        Supports the ``## seqn = N`` metadata line and legacy typed
+        ``##seqn!DEC:4`` first-column schemas.
 
         Returns the sequence number, or None if not present.
         """
-        for line in manifest.splitlines():
-            stripped = line.strip()
-            if stripped.startswith(self._SEQN_PREFIX):
-                try:
-                    return int(stripped[len(self._SEQN_PREFIX) :].strip())
-                except ValueError:
-                    return None
+        lines = [line.strip() for line in manifest.splitlines()]
+        typed_header = False
+        data_seen = False
+        for line in lines:
+            if not line:
+                continue
+            seqn = self._parse_seqn_line(line)
+            if seqn is not None:
+                return seqn
+            if self._is_legacy_typed_header(line):
+                typed_header = True
+                continue
+            if line.startswith("#"):
+                continue
+            if not data_seen and typed_header:
+                first_value = line.split("|", 1)[0].strip()
+                if first_value:
+                    try:
+                        return int(first_value)
+                    except ValueError:
+                        return None
+                return None
+            data_seen = True
         return None
 
     def parse(self, manifest: str) -> list[dict[str, str]]:
@@ -62,10 +107,15 @@ class BPSVParser:
         if not lines:
             return []
 
-        # Skip leading comment/metadata lines to find the header
+        # Skip leading comment/metadata lines to find the header. A legacy
+        # typed header begins with "##seqn!" and is not a comment.
         header_line = None
         header_idx = 0
         for i, line in enumerate(lines):
+            if self._is_legacy_typed_header(line):
+                header_line = line
+                header_idx = i
+                break
             if not line.startswith("#"):
                 header_line = line
                 header_idx = i

@@ -568,6 +568,24 @@ class TestBPSVParserSequenceNumber:
         assert rows[0]["Region"] == "us"
 
 
+class TestBPSVLegacyTypedSeqn:
+    """Tests for legacy typed ##seqn header and sequence variants."""
+
+    def test_typed_seqn_header_not_skipped(self) -> None:
+        parser = BPSVParser()
+        manifest = "##seqn!DEC:4|Region!STRING:0\n7|us\n8|eu\n"
+        result = parser.parse(manifest)
+        assert len(result) == 2
+        assert result[0]["Region"] == "us"
+        assert result[0]["##seqn"] == "7"
+
+    def test_extract_seqn_typed_header_and_variants(self) -> None:
+        parser = BPSVParser()
+        assert parser.extract_sequence_number("##seqn!DEC:4|Region!STRING:0\n7|us\n") == 7
+        assert parser.extract_sequence_number("## seqn: 42\nA!STRING:0\nx\n") == 42
+        assert parser.extract_sequence_number("##seqn = 9\nA!STRING:0\nx\n") == 9
+
+
 class TestBPSVParserTypeSystem:
     """Tests for BPSV header type system.
 
