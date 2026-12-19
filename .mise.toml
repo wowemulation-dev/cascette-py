@@ -1,3 +1,3 @@
 [tools]
 uv = "latest"
-jactionlint = "latest"
+arbitre = "latest"
